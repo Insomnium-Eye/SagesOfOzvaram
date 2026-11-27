@@ -34,6 +34,7 @@ namespace SagesOfOzvaram.Combat
             "Explosive Trap",
             "Camouflage",
             "Beast Bond",
+            "Hunter's Mark",
         };
     }
 }

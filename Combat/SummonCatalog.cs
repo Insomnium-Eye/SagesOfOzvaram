@@ -26,7 +26,7 @@ namespace SagesOfOzvaram.Combat
             description: "At the start of each other unit's turn, restore 5 mana of any unit within 4 tiles.",
             attack: 0, intelligence: 2, defense: 4, resistance: 4, accuracy: 5, evasion: 8, speed: 5,
             minDamage: 0, maxDamage: 0, hp: 10,
-            artAssetPath: "imgs/Cards/Summons/GenericSummon_CardArt");
+            artAssetPath: "imgs/Cards/Summons/AetherBeetle_CardArt1");
 
         public static readonly SummonCard DuskRoachlinPriest = new SummonCard(
             "Dusk Roachlin Priest",
