@@ -86,6 +86,8 @@ namespace SagesOfOzvaram.Combat
                 targets = GetMultiShotTargets(attacker, primaryTarget, move, grid, unitsSnapshot);
             else if (move.HitsLine)
                 targets = PathChecker(attacker, primaryTarget, move, grid, unitsSnapshot);
+            else if (move.HitsRadius > 0)
+                targets = GetRadiusTargets(attacker, primaryTarget, move, grid, unitsSnapshot);
             else
                 targets = primaryTarget != null ? new List<BaseUnit> { primaryTarget } : new List<BaseUnit>();
 
@@ -98,6 +100,26 @@ namespace SagesOfOzvaram.Combat
                 attacker.RemoveFromInventory(sourceWeapon);
 
             return outcomes;
+        }
+
+        /// <summary>
+        /// Arrow Rain's own target list (on request): targeting is still a normal single-enemy
+        /// pick (primaryTarget, same as HitsLine's own "still just pick one target in range"),
+        /// but the actual hit-list is every living unit (any team, same "no filter" rule
+        /// HitsAllAdjacent/HitsCone already use - this is a ground-zero blast, not a friend-or-foe
+        /// check) within Move.HitsRadius hexes of wherever that pick landed, not just the one
+        /// originally clicked. The attacker itself is excluded, same convention GetAdjacentTargets
+        /// already uses, on the assumption the caster aimed this away from themselves.
+        /// </summary>
+        private static List<BaseUnit> GetRadiusTargets(BaseUnit attacker, BaseUnit primaryTarget, Move move, HexGrid grid, IList<BaseUnit> allUnits)
+        {
+            if (primaryTarget == null)
+                return new List<BaseUnit>();
+
+            var centerHex = grid.WorldToHex(primaryTarget.Position);
+            return allUnits.Where(u => u != attacker && u.IsAlive
+                    && grid.GetDistance(centerHex.col, centerHex.row, grid.WorldToHex(u.Position).col, grid.WorldToHex(u.Position).row) <= move.HitsRadius)
+                .ToList();
         }
 
         private static List<BaseUnit> GetAdjacentTargets(BaseUnit attacker, HexGrid grid, IList<BaseUnit> allUnits)

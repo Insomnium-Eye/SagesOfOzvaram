@@ -660,13 +660,17 @@ namespace SagesOfOzvaram.Combat
                 isBeastBond: true, strengthBuff: 4, speedBuff: 4),
             "imgs/Cards/Spells/BeastBond_CardArt");
 
-        public static readonly SpellCard RainOfArrows = new SpellCard(
-            "Rain of Arrows",
-            "A volley of arrows arcs down over a target area, striking everyone caught beneath it.",
+        public static readonly SpellCard ArrowRain = new SpellCard(
+            "Arrow Rain",
+            "A volley of arrows arcs down over a target area, striking everyone caught beneath it - "
+                + "requires a Bow or Crossbow equipped. Small base damage, plus a slice of your weapon's "
+                + "own power, plus a touch of Strength.",
             HeroClass.Hunter,
-            new Move("Rain of Arrows", "The sky itself turns hostile.",
-                apCost: 1, mpCost: 4, range: 5, baseAccuracy: 0.75f, baseDamage: 6,
-                strengthDivisor: 4f, damageType: DamageType.Sharp),
+            new Move("Arrow Rain", "The sky itself turns hostile.",
+                apCost: 1, mpCost: 4, range: 5, baseAccuracy: 0.75f, baseDamage: 3,
+                strengthDivisor: 8f, damageType: DamageType.Sharp,
+                requiredWeaponTypes: new[] { WeaponType.Bow, WeaponType.Crossbow },
+                weaponDamagePercent: 0.5f, hitsRadius: 4),
             "imgs/Cards/Spells/RainOfArrows_CardArt");
 
         public static readonly SpellCard PoisonShot = new SpellCard(
@@ -740,7 +744,7 @@ namespace SagesOfOzvaram.Combat
             Taunt, Bodyguard, Rage, MightySlash, SummonBlade, SummonShield, ConjureArmor,
             ShieldWall, Whirlwind, Execute, Charge, BattleCry, CounterStance, Disarm, IronWill,
             PlaceTrap, TameBeast, EagleEye, MultiShot, PiercingShot, ExplosiveTrap, Camouflage,
-            HuntersMark, Disengage, BeastBond, RainOfArrows, PoisonShot, NetShot, Track, VitalShot,
+            HuntersMark, Disengage, BeastBond, ArrowRain, PoisonShot, NetShot, Track, VitalShot,
         };
 
         /// <summary>Assigns every spell card a stable, sequential integer Id (1, 2, 3, ...) in the exact declaration order above - see SpellCard.Id and the dev console's "add card &lt;ID&gt;".</summary>

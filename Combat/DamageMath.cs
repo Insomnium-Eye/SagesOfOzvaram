@@ -26,6 +26,10 @@ namespace SagesOfOzvaram.Combat
         public float SpecialistIntelligenceDivisor;
         public float SpecialistIntBonus;
 
+        /// <summary>0 = this move doesn't scale off the equipped weapon's AttackPower at all (e.g. Arrow Rain: 0.5 = +50%, added ON TOP of FlatBase rather than replacing it - see Move.WeaponDamagePercent).</summary>
+        public float WeaponDamagePercent;
+        public float WeaponDamageBonus;
+
         /// <summary>The same value Move.GetDamage returns - FlatBase + every bonus term above, rounded. Pre-crit, pre-mitigation.</summary>
         public int Total;
     }

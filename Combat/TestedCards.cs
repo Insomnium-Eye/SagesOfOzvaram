@@ -35,6 +35,7 @@ namespace SagesOfOzvaram.Combat
             "Camouflage",
             "Beast Bond",
             "Hunter's Mark",
+            "Disengage",
         };
     }
 }

@@ -89,12 +89,18 @@ namespace SagesOfOzvaram.Combat
         public bool IsPlaceTrap { get; }             // true = places a persistent Objects.Trap on an empty tile within Range instead of attacking immediately, visible only to the caster's own team - this Move's own BaseDamage/InflictsStatusEffect etc. are unused for it (the Trap object carries its own hardcoded trigger-time effect instead, since there's no caster present when it actually goes off - see Game1.CreateBearatTrap); only APCost/MPCost/Range matter here - handled by Game1's trap-placement targeting mode and _placedTraps tracking, not AttackResolver or SpellCaster
         public bool IsLeap { get; }                  // true = pounces to either an empty tile within Range OR directly onto a living unit within Range (e.g. the Dusk Roachlin's Leap) - deals no damage of its own; landing on a unit whose EffectiveStrength is lower than the caster's applies Knocked Down to them and "Pinning" to the caster (see Game1.ExecuteLeapOntoUnit). Handled by Game1's own dedicated tile-or-unit targeting mode (opened from ConfirmAttackMenuSelection, not the generic attack-target list), not AttackResolver - also excluded from GetUsableAttacks' AI candidate list for the same reason every other specially-flagged move is (AttackResolver doesn't know what to do with it)
         public bool IsMultiShot { get; }             // true = resolves as 3 total shots spread across the primary target plus up to 2 more nearby enemies (within Range of the attacker, closest to the primary target first) instead of one hit on one target - see AttackResolver.GetMultiShotTargets for the exact 1/2/3-target distribution (3-on-primary / 2-and-1 / one-each)
-        public WeaponType[] RequiredWeaponTypes { get; } // non-null/non-empty = this move can't be cast unless a weapon of one of these Types is equipped (e.g. Multi-Shot: Bow or Crossbow) - Game1.CastSpellAsAttack auto-equips a matching one from Inventory if the equipped weapon doesn't already qualify, charging the usual +1 AP draw cost, same as switching weapons for a normal attack. The ACTUAL attack still resolves with sourceWeapon null (the move's own BaseDamage/StrengthDivisor, not whatever AttackPower the required weapon itself carries - several weapons, including Bow/Crossbow, don't have one migrated yet) - this only gates/auto-equips the weapon TYPE, nothing about damage scaling
+        public WeaponType[] RequiredWeaponTypes { get; } // non-null/non-empty = this move can't be cast unless a weapon of one of these Types is equipped (e.g. Multi-Shot: Bow or Crossbow) - Game1.CastSpellAsAttack auto-equips a matching one from Inventory if the equipped weapon doesn't already qualify, charging the usual +1 AP draw cost, same as switching weapons for a normal attack. The ACTUAL attack resolves with sourceWeapon null (the move's own BaseDamage/StrengthDivisor, not whatever AttackPower the required weapon itself carries - several weapons, including Bow/Crossbow, don't have one migrated yet) - this only gates/auto-equips the weapon TYPE, nothing about damage scaling - UNLESS WeaponDamagePercent is also set (e.g. Arrow Rain), in which case Game1.CastSpellAsAttack passes the real equipped weapon through instead, specifically so that term can read its actual AttackPower
         public bool IsReshuffle { get; }             // true = shuffles every card in the caster's class discard pile back into their deck, each one cloned with its MP cost +1 (see Move.WithMPCostIncrease) - auto-granted to a hand once that class's deck AND hand are both empty (Game1.EnsureReshuffleCardIfNeeded), never drawn normally (not part of SpellCatalog.AllCards) - handled by Game1.CastReshuffle, not AttackResolver or SpellCaster
         public bool IsSummonPortal { get; }          // true = conjures a Generic Portal on an empty tile within Range instead of attacking - an Ability (see Combat.AbilityCatalog), not a SpellCard/racial move, granted innately by Rank/Race/unit identity rather than drawn/equipped. Same cost/range/mechanics as Phase 1 of Game1.CastSummon, just standalone - handled by Game1.CastSummonPortal, not AttackResolver or SpellCaster
         public bool IsConsume { get; }               // true = eats the caster's own tile's grass object (Maps.Tile.HasGrassObject - on request, every grass tile always has one) instead of attacking, leaving a Mana Powder item behind to pick up (e.g. the Aetherfluff Beetle's Consume) - no targeting needed (always the caster's own tile), handled by Game1.ExecuteConsume, not AttackResolver - also excluded from GetUsableAttacks' AI candidate list, same reason IsLeap already is
         public bool HitsLine { get; }                // true = pierces through the primary target and out the other side, hitting every unit near the straight line from the attacker through the target out to Range (e.g. Piercing Shot) - targeting itself is unchanged (still just "pick one target within range"), the piercing is AttackResolver's own target-list expansion after that pick - see AttackResolver.PathChecker
         public bool IsBeastBond { get; }             // true = lets the caster pick one of its OWN tamed beasts (BaseUnit.Owner == caster) within Range to grant StrengthBuff/SpeedBuff to for StatusDurationTurns (e.g. Beast Bond) - refuses outright, no AP/MP spent, if the caster has no living tamed beast at all ("Requires an active Tame Beast"). Same ally-targeting-step shape IsAllyShield already uses (Game1's _allyTargetModeActive), just restricted to the caster's own beasts instead of every ally in range - handled by Game1.CastBeastBond/ExecuteBeastBond, not AttackResolver or SpellCaster
+
+        /// <summary>&gt;0 = this move hits EVERY living unit (any team, same "no filter" rule HitsAllAdjacent/HitsCone already use) within this many hexes of the chosen target's position, instead of just the one target picked (e.g. Arrow Rain: 4) - targeting itself is still a normal single-enemy pick (same as HitsLine's own "still just pick one target in range"), this just expands the hit-list afterward, around where that pick landed rather than around the attacker. See AttackResolver.GetRadiusTargets. 0 = no radius, normal single-target.</summary>
+        public int HitsRadius { get; }
+
+        /// <summary>&gt;0 = a fraction (0-1) of the EQUIPPED weapon's EffectivePower is added on top of BaseDamage for this move's damage (e.g. Arrow Rain: 0.5 = +50% of whatever bow/crossbow is equipped) - a deliberately different shape from the normal "weapon AttackPower REPLACES BaseDamage entirely" rule every plain weapon attack/RequiredWeaponTypes move otherwise uses, since this move wants "a small flat base, PLUS a slice of the weapon's own power," not one or the other. Reads Weapon.EffectivePower rather than raw AttackPower specifically so an un-migrated weapon (the Longbow/Crossbow this move requires, neither has a real AttackPower yet) still contributes something sensible instead of 0. Needs Game1.CastSpellAsAttack to actually pass the real equipped weapon through as sourceWeapon for this to read anything at all (see RequiredWeaponTypes's own doc comment) - 0 (the default) leaves the original replace-not-add behavior completely untouched for every other move.</summary>
+        public float WeaponDamagePercent { get; }
 
         // Temporary stat buff fields (e.g. Brace, Rally Cry, Steady Hands) - a flat bonus to the
         // named stat for StatusDurationTurns, applied via BaseUnit.ApplyBuff/ticked down by
@@ -135,7 +141,8 @@ namespace SagesOfOzvaram.Combat
                     bool isConjurePotions = false, bool curesBleed = false, bool isTameBeast = false, bool isPlaceTrap = false, bool isLeap = false, bool isReshuffle = false, bool isSummonPortal = false, bool isConsume = false,
                     bool isMultiShot = false, WeaponType[] requiredWeaponTypes = null, bool hitsLine = false,
                     int strengthBuff = 0, int accuracyBuff = 0, int defenseBuff = 0, int resistanceBuff = 0, int intelligenceBuff = 0,
-                    int invisibilityRevealRange = 0, bool isBeastBond = false, int speedBuff = 0)
+                    int invisibilityRevealRange = 0, bool isBeastBond = false, int speedBuff = 0,
+                    int hitsRadius = 0, float weaponDamagePercent = 0f)
         {
             Name = name;
             Description = description;
@@ -198,6 +205,8 @@ namespace SagesOfOzvaram.Combat
             InvisibilityRevealRange = invisibilityRevealRange;
             IsBeastBond = isBeastBond;
             SpeedBuff = speedBuff;
+            HitsRadius = hitsRadius;
+            WeaponDamagePercent = weaponDamagePercent;
         }
 
         /// <summary>
@@ -230,7 +239,8 @@ namespace SagesOfOzvaram.Combat
                 IsConjurePotions, CuresBleed, IsTameBeast, IsPlaceTrap, IsLeap, IsReshuffle, IsSummonPortal, IsConsume,
                 IsMultiShot, RequiredWeaponTypes, HitsLine,
                 StrengthBuff, AccuracyBuff, DefenseBuff, ResistanceBuff, IntelligenceBuff,
-                InvisibilityRevealRange, IsBeastBond, SpeedBuff);
+                InvisibilityRevealRange, IsBeastBond, SpeedBuff,
+                HitsRadius, WeaponDamagePercent);
         }
 
         /// <summary>
@@ -256,9 +266,26 @@ namespace SagesOfOzvaram.Combat
         /// </summary>
         public DamageBreakdown GetDamageBreakdown(BaseUnit attacker, BaseUnit target = null, Weapon sourceWeapon = null)
         {
-            var breakdown = new DamageBreakdown { FlatBase = sourceWeapon?.AttackPower ?? BaseDamage };
-
+            var breakdown = new DamageBreakdown();
             float bonus = 0f;
+
+            // WeaponDamagePercent (e.g. Arrow Rain): a deliberately different shape from every
+            // other move's "weapon AttackPower REPLACES BaseDamage" rule below - here the weapon
+            // contributes a SLICE of its AttackPower ON TOP OF a small flat BaseDamage instead of
+            // replacing it outright, so the card can read as "small base + a fraction of your
+            // weapon + a little STR" rather than "whichever one of base/weapon is bigger."
+            if (WeaponDamagePercent > 0f)
+            {
+                breakdown.FlatBase = BaseDamage;
+                breakdown.WeaponDamagePercent = WeaponDamagePercent;
+                breakdown.WeaponDamageBonus = (sourceWeapon?.EffectivePower ?? 0) * WeaponDamagePercent;
+                bonus += breakdown.WeaponDamageBonus;
+            }
+            else
+            {
+                breakdown.FlatBase = sourceWeapon?.AttackPower ?? BaseDamage;
+            }
+
             if (StrengthDivisor > 0f)
             {
                 breakdown.AttackerEffectiveStrength = attacker.EffectiveStrength;

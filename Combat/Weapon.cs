@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SagesOfOzvaram.Combat
 {
@@ -22,6 +23,16 @@ namespace SagesOfOzvaram.Combat
         /// back to their own BaseDamage in the meantime.
         /// </summary>
         public int? AttackPower { get; set; }
+
+        /// <summary>
+        /// "How hard this weapon hits," for anything that needs one representative number
+        /// without going through a specific move (e.g. Arrow Rain's own percentage-of-weapon
+        /// damage term, see Move.WeaponDamagePercent) - AttackPower if this weapon's been
+        /// migrated to the per-weapon power system, otherwise the highest BaseDamage among its
+        /// own Attacks (e.g. the Longbow's Arrow Shot, not its weaker Bow Whack fallback), so an
+        /// un-migrated weapon like the Longbow/Crossbow still has a sensible answer rather than 0.
+        /// </summary>
+        public int EffectivePower => AttackPower ?? Attacks.Select(a => a.BaseDamage).DefaultIfEmpty(0).Max();
 
         /// <summary>
         /// Inventory space this weapon takes up (see BaseUnit.InventoryWeightCapacity). Small

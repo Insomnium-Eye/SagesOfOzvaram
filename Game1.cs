@@ -4421,9 +4421,11 @@ namespace SagesOfOzvaram
             // player never ends up having drawn a new weapon for nothing because the spell
             // itself turned out unaffordable. The equip itself (SpendAP + EquippedWeapon
             // assignment) happens separately from AttackResolver.Resolve's own weapon-switch
-            // handling (which never runs here, since sourceWeapon stays null throughout) -
-            // mirrors it manually instead, same +1 AP cost, same "becomes the equipped weapon"
-            // result, just without touching the move's own damage formula.
+            // handling (which normally never runs here, since sourceWeapon stays null throughout)
+            // - mirrors it manually instead, same +1 AP cost, same "becomes the equipped weapon"
+            // result, just without touching the move's own damage formula - UNLESS
+            // WeaponDamagePercent is set (e.g. Arrow Rain), which specifically needs the real
+            // equipped weapon's AttackPower, not just its Type gated/auto-equipped here.
             Weapon weaponToEquip = null;
             if (move.RequiredWeaponTypes != null && move.RequiredWeaponTypes.Length > 0)
             {
@@ -4456,9 +4458,14 @@ namespace SagesOfOzvaram
                 ShowCombatMessage($"{_playerUnit.Name} draws {weaponToEquip.Name}.");
             }
 
+            // See the comment above the weapon-requirement block: every other spell-as-attack
+            // resolves with sourceWeapon null, but a WeaponDamagePercent move needs the real
+            // equipped weapon's AttackPower to read anything at all.
+            Weapon effectiveWeapon = move.WeaponDamagePercent > 0f ? _playerUnit.EquippedWeapon : null;
+
             if (!move.HitsAllAdjacent)
             {
-                var validTargets = GetValidAttackTargets(move, null);
+                var validTargets = GetValidAttackTargets(move, effectiveWeapon);
                 if (validTargets.Count == 0)
                 {
                     ShowCombatMessage($"Nothing in range for {move.Name}.");
@@ -4468,7 +4475,7 @@ namespace SagesOfOzvaram
             }
 
             _pendingMove = move;
-            _pendingSourceWeapon = null;
+            _pendingSourceWeapon = effectiveWeapon;
             _pendingSpellCard = card;
             _cardMenuActive = false;
 
@@ -6243,6 +6250,8 @@ namespace SagesOfOzvaram
 
                 var calc = o.DamageCalc;
                 var terms = new List<string> { $"{calc.FlatBase:0.#} base" };
+                if (calc.WeaponDamageBonus != 0f)
+                    terms.Add($"{calc.WeaponDamageBonus:0.#} ({calc.WeaponDamagePercent:P0} weapon)");
                 if (calc.StrBonus != 0f)
                     terms.Add($"{calc.StrBonus:0.#} (STR {calc.AttackerEffectiveStrength}/{calc.StrengthDivisor:0.#})");
                 if (calc.IntBonus != 0f)
