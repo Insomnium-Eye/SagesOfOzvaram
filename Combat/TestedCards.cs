@@ -40,6 +40,7 @@ namespace SagesOfOzvaram.Combat
             "Net Shot",
             "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
             "Track",
+            "Vital Shot",
         };
     }
 }

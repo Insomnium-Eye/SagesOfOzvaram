@@ -226,19 +226,32 @@ namespace SagesOfOzvaram.Combat
             var targetHex = grid.WorldToHex(target.Position);
             int distanceTiles = grid.GetDistance(attackerHex.col, attackerHex.row, targetHex.col, targetHex.row);
 
-            float hitChance = move.GetHitChance(attacker, target, sourceWeapon, distanceTiles);
-            if (Rng.NextDouble() > hitChance)
+            // Vital Shot, on request: the attacker's NEXT attack (the first ResolveAgainst call
+            // this matches) is a guaranteed hit AND a guaranteed crit, ignoring the move's own
+            // BaseAccuracy/CritChance/backstab roll entirely - consumed immediately so it can
+            // never apply to more than one resolved hit, even from a multi-target move like
+            // Multi-Shot (only its first-resolved shot gets the guarantee).
+            var vitalShot = attacker.StatusEffects.FirstOrDefault(e => e.GuaranteesNextAttackCritAndHit);
+            bool guaranteedHitAndCrit = vitalShot != null;
+            if (guaranteedHitAndCrit)
+                attacker.RemoveStatusEffect(vitalShot.Name);
+
+            if (!guaranteedHitAndCrit)
             {
-                // Aggro System (reworked, on request): a miss deals 0% damage, so it generates no
-                // aggro at all now - only actually taking damage does (see ApplyDamageAggro
-                // below). This is a deliberate change from the old flat "+5 just for being
-                // attacked, hit or miss" rule.
-                return outcome; // miss - nothing else happens
+                float hitChance = move.GetHitChance(attacker, target, sourceWeapon, distanceTiles);
+                if (Rng.NextDouble() > hitChance)
+                {
+                    // Aggro System (reworked, on request): a miss deals 0% damage, so it generates
+                    // no aggro at all now - only actually taking damage does (see ApplyDamageAggro
+                    // below). This is a deliberate change from the old flat "+5 just for being
+                    // attacked, hit or miss" rule.
+                    return outcome; // miss - nothing else happens
+                }
             }
 
             outcome.Hit = true;
 
-            bool crit = move.IsGuaranteedCrit(isBackstab) || Rng.NextDouble() < move.CritChance;
+            bool crit = guaranteedHitAndCrit || move.IsGuaranteedCrit(isBackstab) || Rng.NextDouble() < move.CritChance;
             outcome.Crit = crit;
 
             var damageCalc = move.GetDamageBreakdown(attacker, target, sourceWeapon);

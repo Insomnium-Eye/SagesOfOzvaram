@@ -8037,6 +8037,7 @@ namespace SagesOfOzvaram
             if (effect.DamageTakenPercentBonus > 0f) parts.Add($"+{effect.DamageTakenPercentBonus * 100f:0}% dmg taken");
             if (effect.InvisibilityRevealRange > 0) parts.Add($"hidden beyond {effect.InvisibilityRevealRange} tiles");
             if (effect.SilhouetteExtraRangeOverride > 0) parts.Add($"Silhouette Zone widened to {effect.SilhouetteExtraRangeOverride} tiles past vision");
+            if (effect.GuaranteesNextAttackCritAndHit) parts.Add("next attack is a guaranteed hit + crit");
             if (effect.RestrictsActions) parts.Add("restricts actions");
             if (effect.PreventsMovement) parts.Add("no movement");
 

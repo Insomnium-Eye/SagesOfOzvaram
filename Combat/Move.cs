@@ -125,6 +125,9 @@ namespace SagesOfOzvaram.Combat
         /// <summary>&gt;0 = this move grants Track (see StatusEffect.SilhouetteExtraRangeOverride) to the caster for StatusDurationTurns - widens the caster's own Silhouette Zone contribution from the normal flat +3 past ViewRange to this value instead (e.g. Track: 5). Same self-utility shape the 5 stat buffs above already use. 0 = doesn't grant it at all.</summary>
         public int SilhouetteExtraRangeOverride { get; }
 
+        /// <summary>true = this move grants Vital Shot (see StatusEffect.GuaranteesNextAttackCritAndHit) to the caster for StatusDurationTurns - the caster's NEXT attack is a guaranteed hit and a guaranteed critical hit. Same self-utility shape the 5 stat buffs above already use. false (the default) = doesn't grant it at all.</summary>
+        public bool GrantsGuaranteedNextAttack { get; }
+
         public Move(string name, string description, int apCost, int mpCost, int range,
                     float baseAccuracy, int baseDamage, DamageType damageType = DamageType.Magical,
                     float strengthDivisor = 0f, float intelligenceDivisor = 0f,
@@ -145,7 +148,8 @@ namespace SagesOfOzvaram.Combat
                     bool isMultiShot = false, WeaponType[] requiredWeaponTypes = null, bool hitsLine = false,
                     int strengthBuff = 0, int accuracyBuff = 0, int defenseBuff = 0, int resistanceBuff = 0, int intelligenceBuff = 0,
                     int invisibilityRevealRange = 0, bool isBeastBond = false, int speedBuff = 0,
-                    int hitsRadius = 0, float weaponDamagePercent = 0f, int silhouetteExtraRangeOverride = 0)
+                    int hitsRadius = 0, float weaponDamagePercent = 0f, int silhouetteExtraRangeOverride = 0,
+                    bool grantsGuaranteedNextAttack = false)
         {
             Name = name;
             Description = description;
@@ -211,6 +215,7 @@ namespace SagesOfOzvaram.Combat
             HitsRadius = hitsRadius;
             WeaponDamagePercent = weaponDamagePercent;
             SilhouetteExtraRangeOverride = silhouetteExtraRangeOverride;
+            GrantsGuaranteedNextAttack = grantsGuaranteedNextAttack;
         }
 
         /// <summary>
@@ -244,7 +249,7 @@ namespace SagesOfOzvaram.Combat
                 IsMultiShot, RequiredWeaponTypes, HitsLine,
                 StrengthBuff, AccuracyBuff, DefenseBuff, ResistanceBuff, IntelligenceBuff,
                 InvisibilityRevealRange, IsBeastBond, SpeedBuff,
-                HitsRadius, WeaponDamagePercent, SilhouetteExtraRangeOverride);
+                HitsRadius, WeaponDamagePercent, SilhouetteExtraRangeOverride, GrantsGuaranteedNextAttack);
         }
 
         /// <summary>

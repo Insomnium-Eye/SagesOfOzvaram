@@ -166,5 +166,17 @@ namespace SagesOfOzvaram.Combat
         /// default) = no override, use the normal flat default for this unit like anyone else.
         /// </summary>
         public int SilhouetteExtraRangeOverride;
+
+        /// <summary>
+        /// Vital Shot, reworked on request into a pure setup buff: true = the affected unit's
+        /// NEXT attack (the first `AttackResolver.ResolveAgainst` call this matches, consumed
+        /// immediately after) is a guaranteed hit (100%, ignoring the move's own BaseAccuracy/the
+        /// target's Evasion entirely) AND a guaranteed critical hit (ignoring the move's own
+        /// CritChance/backstab roll) - the triggering move's own CritMultiplier still applies
+        /// normally on top, same as any other crit. A multi-target move (e.g. Multi-Shot) only
+        /// gets this guarantee on the first of its shots to actually resolve, not every one of
+        /// them - "the NEXT attack" is singular. False (the default) = no guarantee active.
+        /// </summary>
+        public bool GuaranteesNextAttackCritAndHit;
     }
 }

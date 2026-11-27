@@ -703,14 +703,22 @@ namespace SagesOfOzvaram.Combat
                 inflictsStatusEffect: "Tracking", statusDurationTurns: 3, silhouetteExtraRangeOverride: 5),
             "imgs/Cards/Spells/Track_CardArt");
 
+        // Reworked on request, into a pure setup buff instead of its own attack: "the next attack
+        // by the Hunter is a guaranteed critical hit, and has a 100% hit chance." Resolved the
+        // same self-utility way the other self-buffs are (SpellCaster.IsSelfUtility/
+        // CastSelfUtility) - the actual guarantee is enforced where EVERY attack's hit/crit roll
+        // already happens, AttackResolver.ResolveAgainst, consumed the instant it's used (see
+        // StatusEffect.GuaranteesNextAttackCritAndHit's own doc comment for the exact rules).
+        // 3 turns to actually land it - a judgment call (no expiry was specified), matching every
+        // other Hunter self-buff's own default duration (Eagle Eye/Camouflage/Track) rather than
+        // persisting indefinitely.
         public static readonly SpellCard VitalShot = new SpellCard(
             "Vital Shot",
-            "A called shot aimed at a vital point - unremarkable on a graze, brutal on a solid hit.",
+            "Your next attack cannot miss and is a guaranteed critical hit, for 3 turns.",
             HeroClass.Hunter,
             new Move("Vital Shot", "One shot, exactly where it counts.",
-                apCost: 1, mpCost: 3, range: 5, baseAccuracy: 0.80f, baseDamage: 6,
-                strengthDivisor: 3f, damageType: DamageType.Sharp,
-                critChance: 0.30f, critMultiplier: 2.5f),
+                apCost: 1, mpCost: 3, range: 0, baseAccuracy: 1f, baseDamage: 0,
+                inflictsStatusEffect: "Vital Shot", statusDurationTurns: 3, grantsGuaranteedNextAttack: true),
             "imgs/Cards/Spells/VitalShot_CardArt");
 
         /// <summary>
