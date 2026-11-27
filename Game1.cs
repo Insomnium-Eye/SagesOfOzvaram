@@ -476,7 +476,7 @@ namespace SagesOfOzvaram
         private bool _portalPlacementModeActive = false;
         private HashSet<(int col, int row)> _portalPlacementValidTiles = new HashSet<(int col, int row)>();
 
-        // Dev-console "summon <UnitID> <Team>" placement (see DevSummonCommand/
+        // Dev-console "summon <UnitID> <TeamID>" placement (see DevSummonCommand/
         // HandleDevSummonPlacementInput) - click any passable, unoccupied tile anywhere on the
         // map to spawn the creature there, bypassing AP/MP/hand entirely. Suppresses the entire
         // normal turn-system update (same treatment _consoleOpen already gets) while active, so
@@ -1983,7 +1983,7 @@ namespace SagesOfOzvaram
             bool ctrlHeld = keyboardState.IsKeyDown(Keys.LeftControl) || keyboardState.IsKeyDown(Keys.RightControl);
             if (ctrlHeld && keyboardState.IsKeyDown(Keys.V) && !_previousKeyboardState.IsKeyDown(Keys.V))
             {
-                string clipboardText = WindowsClipboard.GetText();
+                string clipboardText = SystemClipboard.GetText();
                 if (!string.IsNullOrEmpty(clipboardText))
                     _consoleInput += clipboardText.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
             }
@@ -3610,7 +3610,7 @@ namespace SagesOfOzvaram
 
             var outcomes = AttackResolver.Resolve(aiUnit, primaryTarget, move, sourceWeapon, _hexGrid, _map, _units, aimDirection);
             SpawnAttackAnimations(aiUnit, move, outcomes);
-            ShowCombatMessage(BuildCombatLogMessage(aiUnit, move, outcomes));
+            ShowCombatMessage(BuildCombatLogMessage(aiUnit, move, outcomes), BuildDamageCalcLines(move, outcomes));
             return true;
         }
 
@@ -4798,7 +4798,44 @@ namespace SagesOfOzvaram
             _allyTargetModeActive = true;
         }
 
-        /// <summary>Handle input while picking a shield target for an IsAllyShield spell: click a highlighted unit (including the caster's own tile) to shield it, E to cancel back to the Cards menu.</summary>
+        /// <summary>
+        /// Cast an IsBeastBond spell (Beast Bond): pays AP/MP up front, then opens the same
+        /// ally-targeting mode IsAllyShield uses (_allyTargetModeActive/_allyTargetCandidates),
+        /// restricted to ONLY the caster's own living tamed beasts within Range (BaseUnit.Owner
+        /// == caster) rather than every ally - refuses outright, with no AP/MP spent, if there
+        /// isn't at least one living tamed beast to bond with ("Requires an active Tame Beast" -
+        /// same "don't offer what can't work" refusal CastSummonPortal already uses for its own
+        /// "nowhere to place a portal" case).
+        /// </summary>
+        private void CastBeastBond(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            _allyTargetCandidates = _units.Where(u => u.IsAlive && u.Owner == _playerUnit
+                    && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
+                .ToList();
+
+            if (_allyTargetCandidates.Count == 0)
+            {
+                ShowCombatMessage($"{_playerUnit.Name} has no active Tame Beast to bond with.");
+                return;
+            }
+
+            _pendingMove = move;
+            _pendingSpellCard = card;
+            _cardMenuActive = false;
+            _allyTargetModeActive = true;
+        }
+
+        /// <summary>Handle input while picking an ally-targeting spell's target: click a highlighted unit to resolve it (IsAllyShield's own shield, or IsBeastBond's buff - whichever _pendingMove actually is), E to cancel back to the Cards menu.</summary>
         private void HandleAllyTargetInput(KeyboardState keyboardState, MouseState mouseState)
         {
             if (keyboardState.IsKeyDown(Keys.E) && !_previousKeyboardState.IsKeyDown(Keys.E))
@@ -4812,7 +4849,12 @@ namespace SagesOfOzvaram
                 Vector2 viewportSize = new Vector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
                 var clickedHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
                 var target = _allyTargetCandidates.FirstOrDefault(u => _hexGrid.WorldToHex(u.Position) == clickedHex);
-                if (target != null)
+                if (target == null)
+                    return;
+
+                if (_pendingMove.IsBeastBond)
+                    ExecuteBeastBond(target);
+                else
                     ExecuteAllyShield(target);
             }
         }
@@ -4829,6 +4871,30 @@ namespace SagesOfOzvaram
             ShowCombatMessage(target == _playerUnit
                 ? $"{_playerUnit.Name} shields themself ({shieldAmount} points)."
                 : $"{_playerUnit.Name} shields {target.Name} ({shieldAmount} points).");
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>Spend _pendingMove's AP/MP, apply the "Bonded" buff (StrengthBuff/SpeedBuff for StatusDurationTurns - ApplyStatusEffect refreshes rather than stacks if already Bonded) to the chosen tamed beast, consume the card, and return to the turn menu.</summary>
+        private void ExecuteBeastBond(BaseUnit target)
+        {
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
+
+            target.ApplyStatusEffect(new StatusEffect
+            {
+                Name = "Bonded",
+                Type = StatusEffectType.Buff,
+                TurnsRemaining = _pendingMove.StatusDurationTurns,
+                StrengthBonus = _pendingMove.StrengthBuff,
+                SpeedBonus = _pendingMove.SpeedBuff,
+                Source = _playerUnit,
+            });
+
+            ShowCombatMessage($"{_playerUnit.Name} strengthens the bond with {target.Name} (+{_pendingMove.StrengthBuff} STR, +{_pendingMove.SpeedBuff} Speed).");
 
             if (_pendingSpellCard != null)
                 RemoveCardFromHand(_pendingSpellCard);
@@ -5446,13 +5512,13 @@ namespace SagesOfOzvaram
 
         /// <summary>
         /// Dev-console "summon &lt;UnitID&gt; &lt;Team&gt;" handler (see DevConsole.SummonCallback).
-        /// Validates the UnitID/Team, then opens tile-click placement
+        /// Validates the UnitID/TeamID, then opens tile-click placement
         /// (HandleDevSummonPlacementInput) - bypasses AP/MP/hand/range entirely, since this is a
         /// testing shortcut (e.g. spawning a Neutral creature to later test Tame Beast against),
         /// not the normal card-cast path (CastSummon). Returns the prompt/error line DevConsole
         /// prints back.
         /// </summary>
-        private string DevSummonCommand(int unitId, string team)
+        private string DevSummonCommand(int unitId, int teamId)
         {
             var card = SummonCatalog.AllSummons.FirstOrDefault(c => c.Id == unitId);
             if (card == null)
@@ -5460,11 +5526,17 @@ namespace SagesOfOzvaram
 
             BaseUnit owner = null;
             string teamLabel = "Neutral";
-            if (!team.Equals("Neutral", StringComparison.OrdinalIgnoreCase))
+            if (teamId != 0)
             {
-                owner = _units.FirstOrDefault(u => u.Name.Equals(team, StringComparison.OrdinalIgnoreCase));
+                // On request, replacing an earlier "exact on-field unit Name" string Team
+                // argument (fiddly to type/paste, needed quoting for a spaced hero name like
+                // "Apprentice Hunter") with a plain numeric class ID - matches HeroClass's own
+                // declaration order (Sorcerer/Warrior/Cleric/Hunter = 0-3 there), offset by 1
+                // here so 0 can mean "Neutral" instead of "Sorcerer".
+                var heroClass = (HeroClass)(teamId - 1);
+                owner = _units.FirstOrDefault(u => u.Class == heroClass);
                 if (owner == null)
-                    return $"Error: no unit named '{team}' on the field. Use 'Neutral' or an exact unit Name.";
+                    return $"Error: no {heroClass} unit on the field.";
                 teamLabel = owner.Name;
             }
 
@@ -5938,6 +6010,8 @@ namespace SagesOfOzvaram
                     CastBlinkSpell(spellCard);
                 else if (spellCard.Effect.IsAllyShield)
                     CastAllyShield(spellCard);
+                else if (spellCard.Effect.IsBeastBond)
+                    CastBeastBond(spellCard);
                 else if (spellCard.Effect.IsTameBeast)
                     CastTameBeast(spellCard);
                 else if (spellCard.Effect.IsPlaceTrap)
@@ -6014,7 +6088,7 @@ namespace SagesOfOzvaram
         {
             var outcomes = AttackResolver.Resolve(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map, _units, aimDirection);
             SpawnAttackAnimations(_playerUnit, _pendingMove, outcomes);
-            ShowCombatMessage(BuildCombatLogMessage(_playerUnit, _pendingMove, outcomes));
+            ShowCombatMessage(BuildCombatLogMessage(_playerUnit, _pendingMove, outcomes), BuildDamageCalcLines(_pendingMove, outcomes));
 
             // A spell cast successfully - consume it from the hand, same as any card play.
             if (_pendingSpellCard != null)
@@ -6149,13 +6223,79 @@ namespace SagesOfOzvaram
             return $"{attacker.Name} used {move.Name}: {string.Join("; ", parts)}";
         }
 
-        /// <summary>Show a short-lived line at the bottom of the screen - both the actual combat log and "why didn't that work" feedback (unaffordable AP/MP, out of ammo, nothing in range) go through here so nothing is ever a silent no-op. Also mirrored to the terminal log (see GameLogger) - attacks, casts, equips, failures, all of it - so the full match history is readable after the fact, not just whatever's currently faded on screen.</summary>
-        private void ShowCombatMessage(string message)
+        /// <summary>
+        /// One or more "show your work" lines per hit that actually landed - on request ("when
+        /// damage is taken... the math should be shown: base damage, stat modifiers, etc"), so
+        /// the dev console/terminal log shows how BuildCombatLogMessage's own final number was
+        /// actually arrived at, not just the number itself. Reads straight off DamageCalc/
+        /// Mitigation/BonusMitigation (Move.GetDamageBreakdown/BaseUnit.TakeDamage's own return
+        /// value) - pure formatting, no new math computed here. A missed hit has neither (see
+        /// AttackResolver.ResolveAgainst's early return on a miss) and is skipped entirely -
+        /// nothing to show your work for.
+        /// </summary>
+        private List<string> BuildDamageCalcLines(Move move, List<AttackOutcome> outcomes)
+        {
+            var lines = new List<string>();
+            foreach (var o in outcomes)
+            {
+                if (!o.Hit || o.DamageCalc == null || o.Mitigation == null)
+                    continue;
+
+                var calc = o.DamageCalc;
+                var terms = new List<string> { $"{calc.FlatBase:0.#} base" };
+                if (calc.StrBonus != 0f)
+                    terms.Add($"{calc.StrBonus:0.#} (STR {calc.AttackerEffectiveStrength}/{calc.StrengthDivisor:0.#})");
+                if (calc.IntBonus != 0f)
+                    terms.Add($"{calc.IntBonus:0.#} (INT {calc.AttackerEffectiveIntelligence}/{calc.IntelligenceDivisor:0.#})");
+                if (calc.SpecialistIntBonus != 0f)
+                    terms.Add($"{calc.SpecialistIntBonus:0.#} (specialist INT/{calc.SpecialistIntelligenceDivisor:0.#})");
+
+                string line = $"    [dmg calc] vs {o.Target.Name}: {string.Join(" + ", terms)} = {calc.Total}";
+                if (calc.GuardMultiplierApplied)
+                    line += $" x{calc.GuardMultiplier:0.##} (target Guarding)";
+                if (o.Crit)
+                    line += $" -> crit x{move.CritMultiplier:0.##} = {o.Damage}";
+
+                var mit = o.Mitigation;
+                if (mit.VulnerabilityPercent > 0f)
+                    line += $" -> +{mit.VulnerabilityPercent:P0} racial vulnerability";
+                line += $" -> {(mit.IsPhysical ? "DEF" : "RES")} {mit.MitigationPercent:0.#}% mitigation";
+                if (mit.MarkedBonusPercent > 0f)
+                    line += $" -> +{mit.MarkedBonusPercent:P0} Marked";
+                line += $" -> {mit.FinalDamage} final damage";
+                lines.Add(line);
+
+                if (o.BonusMitigation != null)
+                {
+                    var bonusMit = o.BonusMitigation;
+                    string bonusLine = $"    [dmg calc] vs {o.Target.Name}, specialist bonus hit: {bonusMit.InputDamage}";
+                    if (bonusMit.VulnerabilityPercent > 0f)
+                        bonusLine += $" -> +{bonusMit.VulnerabilityPercent:P0} racial vulnerability";
+                    bonusLine += $" -> {(bonusMit.IsPhysical ? "DEF" : "RES")} {bonusMit.MitigationPercent:0.#}% mitigation";
+                    if (bonusMit.MarkedBonusPercent > 0f)
+                        bonusLine += $" -> +{bonusMit.MarkedBonusPercent:P0} Marked";
+                    bonusLine += $" -> {bonusMit.FinalDamage} final damage";
+                    lines.Add(bonusLine);
+                }
+            }
+            return lines;
+        }
+
+        /// <summary>Show a short-lived line at the bottom of the screen - both the actual combat log and "why didn't that work" feedback (unaffordable AP/MP, out of ammo, nothing in range) go through here so nothing is ever a silent no-op. Also mirrored to the terminal log (see GameLogger) - attacks, casts, equips, failures, all of it - so the full match history is readable after the fact, not just whatever's currently faded on screen. `detailLines` (on request - a damage math breakdown) are mirrored to the dev console/terminal ONLY, same as the main message, but never shown on the short-lived on-screen banner itself - too dense for one fading line, and the banner's job is "what happened," not "the full math."</summary>
+        private void ShowCombatMessage(string message, List<string> detailLines = null)
         {
             _combatLogMessage = message;
             _combatLogTimer = 4f;
             GameLogger.Log(message);
             _console.Log(message);
+            if (detailLines != null)
+            {
+                foreach (var line in detailLines)
+                {
+                    GameLogger.Log(line);
+                    _console.Log(line);
+                }
+            }
             _combatMessagesThisUnitTurn++;
         }
 
@@ -6628,8 +6768,9 @@ namespace SagesOfOzvaram
                 }
             }
 
-            // Ally-shield targeting (e.g. Arcane Shield) - every valid target highlighted green
-            // (including the caster's own tile), brighter where the mouse is hovering.
+            // Ally targeting (IsAllyShield, e.g. Arcane Shield - includes the caster's own tile;
+            // or IsBeastBond, e.g. Beast Bond - restricted to the caster's own tamed beasts) -
+            // every valid target highlighted green, brighter where the mouse is hovering.
             if (_allyTargetModeActive)
             {
                 var hoveredHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
@@ -7734,6 +7875,7 @@ namespace SagesOfOzvaram
             if (effect.DefenseBonus != 0) parts.Add($"{SignedNumber(effect.DefenseBonus)} DEF");
             if (effect.ResistanceBonus != 0) parts.Add($"{SignedNumber(effect.ResistanceBonus)} RES");
             if (effect.IntelligenceBonus != 0) parts.Add($"{SignedNumber(effect.IntelligenceBonus)} INT");
+            if (effect.SpeedBonus != 0) parts.Add($"{SignedNumber(effect.SpeedBonus)} Speed");
             if (effect.MaxHPBonus != 0) parts.Add($"{SignedNumber(effect.MaxHPBonus)} Max HP");
             if (effect.AccuracyReductionPercent > 0f) parts.Add($"-{effect.AccuracyReductionPercent * 100f:0}% ACC");
             if (effect.ZeroesEvasion) parts.Add($"-{unit.Evasion} EVA");

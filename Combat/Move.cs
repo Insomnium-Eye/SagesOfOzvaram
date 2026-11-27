@@ -94,6 +94,7 @@ namespace SagesOfOzvaram.Combat
         public bool IsSummonPortal { get; }          // true = conjures a Generic Portal on an empty tile within Range instead of attacking - an Ability (see Combat.AbilityCatalog), not a SpellCard/racial move, granted innately by Rank/Race/unit identity rather than drawn/equipped. Same cost/range/mechanics as Phase 1 of Game1.CastSummon, just standalone - handled by Game1.CastSummonPortal, not AttackResolver or SpellCaster
         public bool IsConsume { get; }               // true = eats the caster's own tile's grass object (Maps.Tile.HasGrassObject - on request, every grass tile always has one) instead of attacking, leaving a Mana Powder item behind to pick up (e.g. the Aetherfluff Beetle's Consume) - no targeting needed (always the caster's own tile), handled by Game1.ExecuteConsume, not AttackResolver - also excluded from GetUsableAttacks' AI candidate list, same reason IsLeap already is
         public bool HitsLine { get; }                // true = pierces through the primary target and out the other side, hitting every unit near the straight line from the attacker through the target out to Range (e.g. Piercing Shot) - targeting itself is unchanged (still just "pick one target within range"), the piercing is AttackResolver's own target-list expansion after that pick - see AttackResolver.PathChecker
+        public bool IsBeastBond { get; }             // true = lets the caster pick one of its OWN tamed beasts (BaseUnit.Owner == caster) within Range to grant StrengthBuff/SpeedBuff to for StatusDurationTurns (e.g. Beast Bond) - refuses outright, no AP/MP spent, if the caster has no living tamed beast at all ("Requires an active Tame Beast"). Same ally-targeting-step shape IsAllyShield already uses (Game1's _allyTargetModeActive), just restricted to the caster's own beasts instead of every ally in range - handled by Game1.CastBeastBond/ExecuteBeastBond, not AttackResolver or SpellCaster
 
         // Temporary stat buff fields (e.g. Brace, Rally Cry, Steady Hands) - a flat bonus to the
         // named stat for StatusDurationTurns, applied via BaseUnit.ApplyBuff/ticked down by
@@ -108,6 +109,9 @@ namespace SagesOfOzvaram.Combat
         public int DefenseBuff { get; }
         public int ResistanceBuff { get; }
         public int IntelligenceBuff { get; }
+
+        /// <summary>Flat Speed bonus for StatusDurationTurns (e.g. Beast Bond: +4) - same shape/lifecycle as the 5 stat buffs above (StatusEffect.SpeedBonus, summed into BaseUnit.EffectiveSpeed), just its own field since Speed isn't one of the Effective* stats those already cover. 0 = no Speed buff.</summary>
+        public int SpeedBuff { get; }
 
         /// <summary>&gt;0 = this move grants Invisibility (see StatusEffect.InvisibilityRevealRange) to its target(s) for StatusDurationTurns, same self-utility shape the 5 stat buffs above already use (e.g. Camouflage: 3). 0 = doesn't grant it at all.</summary>
         public int InvisibilityRevealRange { get; }
@@ -131,7 +135,7 @@ namespace SagesOfOzvaram.Combat
                     bool isConjurePotions = false, bool curesBleed = false, bool isTameBeast = false, bool isPlaceTrap = false, bool isLeap = false, bool isReshuffle = false, bool isSummonPortal = false, bool isConsume = false,
                     bool isMultiShot = false, WeaponType[] requiredWeaponTypes = null, bool hitsLine = false,
                     int strengthBuff = 0, int accuracyBuff = 0, int defenseBuff = 0, int resistanceBuff = 0, int intelligenceBuff = 0,
-                    int invisibilityRevealRange = 0)
+                    int invisibilityRevealRange = 0, bool isBeastBond = false, int speedBuff = 0)
         {
             Name = name;
             Description = description;
@@ -192,6 +196,8 @@ namespace SagesOfOzvaram.Combat
             ResistanceBuff = resistanceBuff;
             IntelligenceBuff = intelligenceBuff;
             InvisibilityRevealRange = invisibilityRevealRange;
+            IsBeastBond = isBeastBond;
+            SpeedBuff = speedBuff;
         }
 
         /// <summary>
@@ -224,7 +230,7 @@ namespace SagesOfOzvaram.Combat
                 IsConjurePotions, CuresBleed, IsTameBeast, IsPlaceTrap, IsLeap, IsReshuffle, IsSummonPortal, IsConsume,
                 IsMultiShot, RequiredWeaponTypes, HitsLine,
                 StrengthBuff, AccuracyBuff, DefenseBuff, ResistanceBuff, IntelligenceBuff,
-                InvisibilityRevealRange);
+                InvisibilityRevealRange, IsBeastBond, SpeedBuff);
         }
 
         /// <summary>
@@ -236,24 +242,56 @@ namespace SagesOfOzvaram.Combat
         /// same kind (a Rusty vs. a Steel Dagger) hit differently despite sharing the same move - and
         /// falls back to this move's own BaseDamage otherwise (racial moves always use BaseDamage, since
         /// they have no weapon). Does NOT apply crits or the target's DEF/RES - see GetHitChance and
-        /// BaseUnit.TakeDamage for those.
+        /// BaseUnit.TakeDamage for those. Just GetDamageBreakdown's own Total - see that for the actual
+        /// per-term math (on request, so the terminal/dev-console combat log can show its work).
         /// </summary>
         public int GetDamage(BaseUnit attacker, BaseUnit target = null, Weapon sourceWeapon = null)
-        {
-            float bonus = 0f;
-            if (StrengthDivisor > 0f) bonus += attacker.EffectiveStrength / StrengthDivisor;
-            if (IntelligenceDivisor > 0f) bonus += attacker.EffectiveIntelligence / IntelligenceDivisor;
+            => GetDamageBreakdown(attacker, target, sourceWeapon).Total;
 
-            float flatBase = sourceWeapon?.AttackPower ?? BaseDamage;
-            float total = flatBase + bonus;
+        /// <summary>
+        /// Same formula as GetDamage, but returns every individual term instead of just the final
+        /// total - on request, so a combat log line can show its own math (base, STR/INT scaling,
+        /// Guarding multiplier, specialist INT bonus) rather than just the resulting number. GetDamage
+        /// itself is just this method's Total, so there's exactly one place this formula is written.
+        /// </summary>
+        public DamageBreakdown GetDamageBreakdown(BaseUnit attacker, BaseUnit target = null, Weapon sourceWeapon = null)
+        {
+            var breakdown = new DamageBreakdown { FlatBase = sourceWeapon?.AttackPower ?? BaseDamage };
+
+            float bonus = 0f;
+            if (StrengthDivisor > 0f)
+            {
+                breakdown.AttackerEffectiveStrength = attacker.EffectiveStrength;
+                breakdown.StrengthDivisor = StrengthDivisor;
+                breakdown.StrBonus = attacker.EffectiveStrength / StrengthDivisor;
+                bonus += breakdown.StrBonus;
+            }
+            if (IntelligenceDivisor > 0f)
+            {
+                breakdown.AttackerEffectiveIntelligence = attacker.EffectiveIntelligence;
+                breakdown.IntelligenceDivisor = IntelligenceDivisor;
+                breakdown.IntBonus = attacker.EffectiveIntelligence / IntelligenceDivisor;
+                bonus += breakdown.IntBonus;
+            }
+
+            float total = breakdown.FlatBase + bonus;
 
             if (target != null && target.IsGuarding && BonusDamageVsGuardingMultiplier > 1f)
+            {
                 total *= BonusDamageVsGuardingMultiplier;
+                breakdown.GuardMultiplierApplied = true;
+                breakdown.GuardMultiplier = BonusDamageVsGuardingMultiplier;
+            }
 
             if (IsSpecialist(attacker, sourceWeapon) && sourceWeapon.SpecialistIntDamageBonusDivisor > 0f)
-                total += attacker.EffectiveIntelligence / sourceWeapon.SpecialistIntDamageBonusDivisor;
+            {
+                breakdown.SpecialistIntelligenceDivisor = sourceWeapon.SpecialistIntDamageBonusDivisor;
+                breakdown.SpecialistIntBonus = attacker.EffectiveIntelligence / sourceWeapon.SpecialistIntDamageBonusDivisor;
+                total += breakdown.SpecialistIntBonus;
+            }
 
-            return (int)Math.Round(total);
+            breakdown.Total = (int)Math.Round(total);
+            return breakdown;
         }
 
         /// <summary>

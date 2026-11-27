@@ -62,10 +62,13 @@ namespace SagesOfOzvaram.Units
         /// <summary>How many of this unit's own upcoming turns the Slowed effect still applies for - ticks down once per turn regardless of anything else, same pattern as StunBreakCooldownRemaining.</summary>
         public int SpeedReductionTurnsRemaining { get; private set; }
 
-        /// <summary>Speed after any active Slowed reduction - this is what actually drives turn order and TilesPerAP.</summary>
+        /// <summary>Sum of every active StatusEffect's own SpeedBonus (e.g. Beast Bond: +4) - same "sum across active effects" pattern StatusStrengthBonus/etc. already use.</summary>
+        private int StatusSpeedBonus => StatusEffects.Sum(e => e.SpeedBonus);
+
+        /// <summary>Speed plus any active buff, after any active Slowed reduction - this is what actually drives turn order and TilesPerAP.</summary>
         public int EffectiveSpeed => SpeedReductionTurnsRemaining > 0
-            ? (int)Math.Round(Speed * (1f - SpeedReductionPercent))
-            : Speed;
+            ? (int)Math.Round((Speed + StatusSpeedBonus) * (1f - SpeedReductionPercent))
+            : Speed + StatusSpeedBonus;
 
         /// <summary>Apply a Slowed effect: takes the stronger of any existing reduction% and the longer of any existing duration, rather than either shortening or weakening one already active.</summary>
         public void ApplySpeedReduction(float percent, int turns)
@@ -1080,15 +1083,25 @@ namespace SagesOfOzvaram.Units
         /// callers happen to omit it, but a future one might) - only read for the guaranteed
         /// racial reaction below, to credit its own Aggro System placement aggro (see
         /// BaseUnit.ApplyAfflictionPlacementAggro); the damage itself never needed an attacker.
+        /// Returns every individual term behind the final number (see DamageMitigationBreakdown),
+        /// purely for display - on request, so a combat log line can show its own math - callers
+        /// that don't care (every one before this request) just discard it like any other
+        /// previously-void method call.
         /// </summary>
-        public virtual void TakeDamage(int damage, DamageType damageType = DamageType.Sharp, BaseUnit attacker = null)
+        public virtual DamageMitigationBreakdown TakeDamage(int damage, DamageType damageType = DamageType.Sharp, BaseUnit attacker = null)
         {
+            var breakdown = new DamageMitigationBreakdown { InputDamage = damage, IsPhysical = damageType.IsPhysical() };
+
             var racialMods = RaceCatalog.GetModifiers(Race);
             float rawDamage = damage;
             if (racialMods.DamageVulnerabilities.TryGetValue(damageType, out float vulnerabilityPercent))
+            {
                 rawDamage *= 1f + vulnerabilityPercent;
+                breakdown.VulnerabilityPercent = vulnerabilityPercent;
+            }
 
-            float mitigation = damageType.IsPhysical() ? EffectiveDefense : EffectiveResistance;
+            float mitigation = breakdown.IsPhysical ? EffectiveDefense : EffectiveResistance;
+            breakdown.MitigationPercent = mitigation;
             float mitigated = rawDamage * (1f - mitigation / 100f);
 
             // Hunter's Mark (and anything similar in future): bonus damage from EVERY source
@@ -1101,9 +1114,13 @@ namespace SagesOfOzvaram.Units
             // whatever the hit would otherwise have dealt, mitigation already included.
             float markedBonus = StatusEffects.Count > 0 ? StatusEffects.Max(e => e.DamageTakenPercentBonus) : 0f;
             if (markedBonus > 0f)
+            {
                 mitigated *= 1f + markedBonus;
+                breakdown.MarkedBonusPercent = markedBonus;
+            }
 
-            ApplyRawDamage((int)Math.Round(mitigated));
+            breakdown.FinalDamage = (int)Math.Round(mitigated);
+            ApplyRawDamage(breakdown.FinalDamage);
 
             // A guaranteed racial reaction to being hit by a specific DamageType (e.g. Roachlin +
             // Light) - unconditional, no roll, independent of whatever InflictsStatusEffect the
@@ -1124,6 +1141,8 @@ namespace SagesOfOzvaram.Units
                 if (attacker != null)
                     ApplyAfflictionPlacementAggro(attacker);
             }
+
+            return breakdown;
         }
 
         /// <summary>

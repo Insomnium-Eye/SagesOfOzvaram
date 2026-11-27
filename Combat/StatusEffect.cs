@@ -108,6 +108,9 @@ namespace SagesOfOzvaram.Combat
         public int ResistanceBonus;
         public int IntelligenceBonus;
 
+        /// <summary>Flat Speed bonus (e.g. Beast Bond: +4) - same shape as the 5 bonuses above, summed into BaseUnit.EffectiveSpeed the same way those sum into EffectiveStrength/etc. Its own field since Speed isn't one of the Effective* stats those cover.</summary>
+        public int SpeedBonus;
+
         /// <summary>Flat bonus to BaseUnit.EffectiveMaxHP while this effect is active (e.g. Syphon's own self-buff: +6) - summed the same way the stat bonuses above are. BaseUnit.TickStatusEffects clamps current HP down to EffectiveMaxHP right after removing any expired effect, so an overheal from a since-expired MaxHP buff doesn't linger.</summary>
         public int MaxHPBonus;
 

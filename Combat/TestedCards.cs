@@ -33,6 +33,7 @@ namespace SagesOfOzvaram.Combat
             "Piercing Shot",
             "Explosive Trap",
             "Camouflage",
+            "Beast Bond",
         };
     }
 }

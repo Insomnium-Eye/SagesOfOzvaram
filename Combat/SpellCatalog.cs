@@ -652,11 +652,12 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard BeastBond = new SpellCard(
             "Beast Bond",
-            "Strengthens the bond with a tamed beast companion: +STR/+Speed for 3 turns. Requires an active Tame Beast.",
+            "Strengthens the bond with a tamed beast companion: +4 STR/+4 Speed for 3 turns. Requires an active Tame Beast.",
             HeroClass.Hunter,
             new Move("Beast Bond", "A word and a gesture your beast already knows.",
                 apCost: 1, mpCost: 3, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true, inflictsStatusEffect: "Bonded", statusDurationTurns: 3),
+                targetsAllies: true, inflictsStatusEffect: "Bonded", statusDurationTurns: 3,
+                isBeastBond: true, strengthBuff: 4, speedBuff: 4),
             "imgs/Cards/Spells/BeastBond_CardArt");
 
         public static readonly SpellCard RainOfArrows = new SpellCard(

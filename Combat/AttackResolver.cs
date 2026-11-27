@@ -23,6 +23,15 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>Whoever got credited with a level-up from this hit (see ResolveAgainst's kill check) - null unless this hit actually killed a Wild-faction unit. Credited to the attacker's Owner if it has one (a summon's kill makes its summoner stronger, not the summon itself), otherwise the attacker directly.</summary>
         public BaseUnit LeveledUpUnit { get; set; }
+
+        /// <summary>Every term behind Damage's own number (base/STR/INT/Guarding/specialist) - null if this hit missed. On request, so a combat log line can show its own math - see Move.GetDamageBreakdown.</summary>
+        public DamageBreakdown DamageCalc { get; set; }
+
+        /// <summary>Every term behind how Damage became the actual HP lost (racial vulnerability, Marked-style bonus, DEF/RES mitigation) - null if this hit missed. See BaseUnit.TakeDamage's own return value.</summary>
+        public DamageMitigationBreakdown Mitigation { get; set; }
+
+        /// <summary>Same as Mitigation, but for a specialist's separate flat bonus-damage hit (e.g. the Cleric's Mace +3 Light) if this move/weapon pairing grants one - null if it doesn't, same as Mitigation if it missed makes no sense to check (a specialist bonus hit never misses on its own, it rides along with the main hit already landing).</summary>
+        public DamageMitigationBreakdown BonusMitigation { get; set; }
     }
 
     /// <summary>
@@ -210,12 +219,14 @@ namespace SagesOfOzvaram.Combat
             bool crit = move.IsGuaranteedCrit(isBackstab) || Rng.NextDouble() < move.CritChance;
             outcome.Crit = crit;
 
-            int damage = move.GetDamage(attacker, target, sourceWeapon);
+            var damageCalc = move.GetDamageBreakdown(attacker, target, sourceWeapon);
+            int damage = damageCalc.Total;
             if (crit)
                 damage = (int)Math.Round(damage * move.CritMultiplier);
             outcome.Damage = damage;
+            outcome.DamageCalc = damageCalc;
 
-            target.TakeDamage(damage, move.DamageType, attacker);
+            outcome.Mitigation = target.TakeDamage(damage, move.DamageType, attacker);
 
             // A specialist's bonus flat damage (possibly a different DamageType, e.g. the
             // Cleric's +3 Light on Mace Bash) is mitigated separately from the main hit, but
@@ -223,7 +234,7 @@ namespace SagesOfOzvaram.Combat
             var (bonusDamage, bonusDamageType) = move.GetSpecialistBonusDamage(attacker, sourceWeapon);
             if (bonusDamage > 0)
             {
-                target.TakeDamage(bonusDamage, bonusDamageType, attacker);
+                outcome.BonusMitigation = target.TakeDamage(bonusDamage, bonusDamageType, attacker);
                 outcome.Damage += bonusDamage;
             }
 

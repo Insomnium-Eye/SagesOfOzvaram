@@ -1,0 +1,60 @@
+namespace SagesOfOzvaram.Combat
+{
+    /// <summary>
+    /// Every individual term behind one Move.GetDamage result (see Move.GetDamageBreakdown) - on
+    /// request, so a combat log line can show its own math instead of just the final number. Pure
+    /// display data, same role AttackOutcome already plays - not read by any further game logic.
+    /// A field left at its default (0/false) means that term didn't apply to this particular hit
+    /// (e.g. AttackerEffectiveIntelligence/IntelligenceDivisor/IntBonus all stay 0 for a move with
+    /// no INT scaling at all).
+    /// </summary>
+    public class DamageBreakdown
+    {
+        public float FlatBase;
+
+        public int AttackerEffectiveStrength;
+        public float StrengthDivisor;
+        public float StrBonus;
+
+        public int AttackerEffectiveIntelligence;
+        public float IntelligenceDivisor;
+        public float IntBonus;
+
+        public bool GuardMultiplierApplied;
+        public float GuardMultiplier;
+
+        public float SpecialistIntelligenceDivisor;
+        public float SpecialistIntBonus;
+
+        /// <summary>The same value Move.GetDamage returns - FlatBase + every bonus term above, rounded. Pre-crit, pre-mitigation.</summary>
+        public int Total;
+    }
+
+    /// <summary>
+    /// Every individual term behind one BaseUnit.TakeDamage call (see its own return value) - on
+    /// request, so a combat log line can show exactly how the move's pre-mitigation damage
+    /// (DamageBreakdown.Total, crit-multiplied if it crit) became the actual HP lost: a racial
+    /// vulnerability and/or a Marked-style DamageTakenPercentBonus inflating it, then DEF/RES
+    /// mitigating a portion back off. Pure display data, same role DamageBreakdown plays.
+    /// </summary>
+    public class DamageMitigationBreakdown
+    {
+        /// <summary>The damage passed INTO TakeDamage - already crit-multiplied if this hit crit, not yet adjusted by anything below.</summary>
+        public int InputDamage;
+
+        /// <summary>0 = no racial vulnerability applied (see Combat.RaceCatalog.RacialModifiers.DamageVulnerabilities).</summary>
+        public float VulnerabilityPercent;
+
+        /// <summary>0 = no Marked-style bonus applied (see StatusEffect.DamageTakenPercentBonus).</summary>
+        public float MarkedBonusPercent;
+
+        /// <summary>The target's EffectiveDefense or EffectiveResistance, whichever actually mitigated this hit - see IsPhysical.</summary>
+        public float MitigationPercent;
+
+        /// <summary>True = MitigationPercent is EffectiveDefense (a physical DamageType); false = EffectiveResistance.</summary>
+        public bool IsPhysical;
+
+        /// <summary>The actual amount subtracted from the target's HP/shield - every term above, applied in order, rounded.</summary>
+        public int FinalDamage;
+    }
+}
