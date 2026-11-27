@@ -13,7 +13,6 @@ namespace SagesOfOzvaram.Units.Summons
             Factions.Add(Faction.Wild);
             Diet = Diet.Carnivore;
             AngerRange = 3;
-            ViewRange = 3;
             SpriteAssetPath = "imgs/sprites/units/Pawn_Sprite_1"; // placeholder - no unique art yet
             Strength = 11;     // "Attack" on the card - Maul now scales 1:1 with this (on request)
             Intelligence = 2;

@@ -20,10 +20,12 @@ namespace SagesOfOzvaram.Units.Relics
             Defense = defense;
             Resistance = resistance;
 
-            // A stationary structure - these (and the constructor's own `rank: UnitRank.Normal`,
-            // which only ever drives starting MaxAP) never factor into anything for a Relic (it
-            // never attacks and IsRelic keeps it out of turn order/AP entirely) - zeroed out so
-            // they don't read like forgotten hero placeholder stats if ever inspected.
+            // A stationary structure - these never factor into anything for a Relic (it never
+            // attacks and IsRelic keeps it out of turn order/AP entirely) - zeroed out so they
+            // don't read like forgotten hero placeholder stats if ever inspected. The
+            // constructor's own `rank: UnitRank.Normal` DOES still matter, though, now that Rank
+            // also drives ViewRange (on request) - a Portal contributes Normal's own 3-tile
+            // vision to its owner's team's Fog of War, same as any other Normal-Rank unit would.
             Strength = 0;
             Intelligence = 0;
             Accuracy = 0;

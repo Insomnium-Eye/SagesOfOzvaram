@@ -36,6 +36,10 @@ namespace SagesOfOzvaram.Combat
             "Beast Bond",
             "Hunter's Mark",
             "Disengage",
+            "Arrow Rain",
+            "Net Shot",
+            "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
+            "Track",
         };
     }
 }

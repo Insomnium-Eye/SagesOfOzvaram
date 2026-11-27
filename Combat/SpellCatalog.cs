@@ -675,12 +675,13 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard PoisonShot = new SpellCard(
             "Poison Shot",
-            "A coated arrowhead - light damage on its own, but leaves a lingering Poison.",
+            "A coated arrowhead - light damage on its own, but leaves a lingering Poison. Requires a Bow or Crossbow.",
             HeroClass.Hunter,
             new Move("Poison Shot", "The wound is the least of their worries.",
                 apCost: 1, mpCost: 2, range: 5, baseAccuracy: 0.85f, baseDamage: 4,
                 strengthDivisor: 5f, damageType: DamageType.Sharp,
-                inflictsStatusEffect: "Poisoned", statusEffectChance: 0.65f, statusDurationTurns: 3),
+                inflictsStatusEffect: "Poisoned", statusEffectChance: 0.65f, statusDurationTurns: 3,
+                requiredWeaponTypes: new[] { WeaponType.Bow, WeaponType.Crossbow }),
             "imgs/Cards/Spells/PoisonShot_CardArt");
 
         public static readonly SpellCard NetShot = new SpellCard(
@@ -695,11 +696,11 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard Track = new SpellCard(
             "Track",
-            "Reveals every enemy within a wide radius for 3 turns, cutting through fog of war and camouflage alike.",
+            "Widens your own Silhouette Zone from 3 to 5 tiles past your vision for 3 turns, hinting at enemies sooner.",
             HeroClass.Hunter,
             new Move("Track", "Every trail tells a story, if you know how to read it.",
                 apCost: 1, mpCost: 2, range: 0, baseAccuracy: 1f, baseDamage: 0,
-                inflictsStatusEffect: "Tracking", statusDurationTurns: 3),
+                inflictsStatusEffect: "Tracking", statusDurationTurns: 3, silhouetteExtraRangeOverride: 5),
             "imgs/Cards/Spells/Track_CardArt");
 
         public static readonly SpellCard VitalShot = new SpellCard(

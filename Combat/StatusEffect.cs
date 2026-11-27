@@ -155,5 +155,16 @@ namespace SagesOfOzvaram.Combat
         /// doesn't block targeting an unseen enemy either, so this doesn't widen that gap further).
         /// </summary>
         public int InvisibilityRevealRange;
+
+        /// <summary>
+        /// Track (on request, reworked a session later into something simpler): &gt;0 = overrides
+        /// Game1.SilhouetteExtraRange (normally a flat +3 past ViewRange for everyone) for the
+        /// AFFECTED unit's own contribution to the team's Silhouette Zone specifically - e.g.
+        /// Track: 5, widening the caster's own silhouette band from 3 to 5 tiles past their
+        /// vision. First tried as a full-vision reveal that also saw through Invisibility, but
+        /// simplified on request to just this - see Game1.GetSilhouetteTilesForTeam. 0 (the
+        /// default) = no override, use the normal flat default for this unit like anyone else.
+        /// </summary>
+        public int SilhouetteExtraRangeOverride;
     }
 }

@@ -372,6 +372,31 @@ namespace SagesOfOzvaram.Combat
                         Source = attacker,
                     });
                     break;
+                case "Poisoned":
+                    // On request ("Poison should deal damage at the end of the unit's turn, as
+                    // in, if the cleric is poisoned, it should deal damage at the end of ITS
+                    // turn") - same EndOfTurn/AffectedUnitsTurn shape Weak Bleed already uses
+                    // (TurnSystem.DispatchTimedEffects), so it ticks at the end of the POISONED
+                    // unit's own turn specifically, not the caster's, and already generates 1
+                    // aggro toward Source per tick for free (the same generic crediting Weak
+                    // Bleed's own tick gets - nothing Poison-specific needed for that). 5% max HP
+                    // per tick, a judgment call matching Weak Bleed's own rate (no number was
+                    // specified) - true damage, bypassing Defense/Resistance, same as any other
+                    // DamagePercentMaxHPPerTick effect. Take the longer of this and any Poison
+                    // already active, same refresh rule every other duration-based affliction here
+                    // already follows.
+                    int poisonTurns = Math.Max(target.GetStatusEffectTurnsRemaining("Poisoned"), move.StatusDurationTurns);
+                    target.ApplyStatusEffect(new StatusEffect
+                    {
+                        Name = "Poisoned",
+                        Type = StatusEffectType.Affliction,
+                        Timing = StatusEffectTiming.EndOfTurn,
+                        TurnTrigger = StatusEffectTurnTrigger.AffectedUnitsTurn,
+                        TurnsRemaining = poisonTurns,
+                        DamagePercentMaxHPPerTick = 0.05f,
+                        Source = attacker,
+                    });
+                    break;
             }
         }
 

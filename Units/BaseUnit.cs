@@ -433,12 +433,15 @@ namespace SagesOfOzvaram.Units
         /// How far (in tiles) this unit can see, for the Fog of War system - a team's revealed
         /// area each frame is the union of every one of its living units' own ViewRange (see
         /// Game1.GetVisibleTilesForTeam), so a scouting summon genuinely extends what its owner
-        /// can see rather than just adding a body to the field. Defaults to 5 - a hero's own
-        /// range, so the 4 Apprentice classes need no override - but every Beast/Roachlin summon
-        /// explicitly sets 3 in its own constructor instead, same convention Diet/AngerRange above
-        /// already follow for a value that varies by unit.
+        /// can see rather than just adding a body to the field. Set at construction from Rank
+        /// (RankCatalog.GetViewRange - on request, "vision remains at 5 regardless of the Hero's
+        /// level," driven by Rank instead), NOT from Level - Elite/Hero lands on 5 (every current
+        /// hero), Weak/Normal on 3 (every current summon), Boss/Legendary/Mythical on 10. A
+        /// plain auto-property rather than read-only specifically so explicit modifiers can still
+        /// override it afterward (Open World's own ViewRange = 10 for its one hero, same as
+        /// before) - Rank only sets the STARTING value, same as MaxAP already works.
         /// </summary>
-        public int ViewRange { get; set; } = 5;
+        public int ViewRange { get; set; }
 
         /// <summary>
         /// True for a stationary, non-acting battlefield structure (a Relic - e.g.
@@ -1011,6 +1014,7 @@ namespace SagesOfOzvaram.Units
             Rank = rank;
             MaxAP = RankCatalog.GetMaxAP(rank);
             CurrentAP = MaxAP;
+            ViewRange = RankCatalog.GetViewRange(rank);
             Position = position;
             SpriteAssetPath = "";
         }

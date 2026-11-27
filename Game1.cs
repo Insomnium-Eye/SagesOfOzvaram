@@ -3879,7 +3879,10 @@ namespace SagesOfOzvaram
         /// with; otherwise true unless at least one living unit of the VIEWING team is currently
         /// within the effect's own reveal range of `unit`'s position. Used only by the unit-
         /// drawing loop (Draw) - scoped to rendering, same as Fog of War itself, not a targeting
-        /// restriction (see the field's own doc comment for why).
+        /// restriction (see the field's own doc comment for why). Track was briefly wired to also
+        /// bypass this, but that was simplified away on request - it only widens the caster's own
+        /// Silhouette Zone now (StatusEffect.SilhouetteExtraRangeOverride), with no interaction
+        /// with Invisibility at all.
         /// </summary>
         private bool IsHiddenByInvisibility(BaseUnit unit)
         {
@@ -3899,6 +3902,40 @@ namespace SagesOfOzvaram
                 && _hexGrid.GetDistance(unitHex.col, unitHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= invisibility.InvisibilityRevealRange);
 
             return !revealed;
+        }
+
+        /// <summary>How much the player's own team currently knows about a unit's identity - see GetUnitVisibilityToPlayer, the one place this is computed.</summary>
+        private enum UnitVisibility { Hidden, Silhouette, Full }
+
+        /// <summary>
+        /// Mirrors the exact same 3-tier check the unit-drawing loop uses (Fog of War's full
+        /// vision vs. the Silhouette Zone vs. fully hidden, plus Invisibility) - on request, after
+        /// a reported bug where clicking a Silhouette-tier unit opened its full stat sheet anyway
+        /// ("clicking on it reveals the unit and its stats... Silhouettes should show 'Unknown
+        /// Entity'"). Used by both the unit-inspect click handler (so a fully-hidden unit can't be
+        /// selected at all - clicking where nothing is drawn should do nothing, same as clicking
+        /// any other empty tile) and DrawUnitDetailBox (so a Silhouette-tier selection shows
+        /// "Unknown Entity" instead of its real name/stats). Not cached/shared with the per-frame
+        /// `fogVisibleTiles`/`silhouetteTiles` locals the Draw loop computes once for every unit at
+        /// once - this recomputes both sets fresh per call, which only ever runs for a single
+        /// clicked/already-selected unit, not once per unit on the field, so the redundant work is
+        /// negligible on a map this size.
+        /// </summary>
+        private UnitVisibility GetUnitVisibilityToPlayer(BaseUnit unit)
+        {
+            if (_testModeActive || _playerUnit == null)
+                return UnitVisibility.Full;
+
+            var viewerTeam = GetTeamRoot(_playerUnit);
+            var unitHex = _hexGrid.WorldToHex(unit.Position);
+
+            if (!GetSilhouetteTilesForTeam(viewerTeam).Contains(unitHex))
+                return UnitVisibility.Hidden;
+
+            if (IsHiddenByInvisibility(unit))
+                return UnitVisibility.Hidden;
+
+            return GetVisibleTilesForTeam(viewerTeam).Contains(unitHex) ? UnitVisibility.Full : UnitVisibility.Silhouette;
         }
 
         /// <summary>
@@ -4171,15 +4208,18 @@ namespace SagesOfOzvaram
         }
 
         /// <summary>
-        /// Fog of War: every tile `teamRoot`'s team can currently see - the union of each living
-        /// member's own BaseUnit.ViewRange (hero 5, Beast/Roachlin summon 3) around its current
-        /// position, so a scouting summon genuinely extends the team's sight rather than just
-        /// adding a body to the field. Recomputed fresh every Draw call (cheap - the map is small
-        /// and this is pure hex math, no caching needed) rather than tracked incrementally, so it
-        /// always reflects the current frame's positions with no stale-state risk. No persistent
-        /// "previously explored" memory exists - a tile not currently in this set is drawn fully
-        /// fogged every time, even one the team saw moments ago, a simpler binary than
-        /// StarCraft's own explored/unexplored-vs-visible three-tier fog.
+        /// Fog of War: every tile `teamRoot`'s team can currently FULLY see - the union of each
+        /// living member's own BaseUnit.ViewRange (Rank-driven now - RankCatalog.GetViewRange -
+        /// Weak/Normal 3, Elite/Hero 5, Boss/Legendary/Mythical 10; every current hero is Elite,
+        /// every current summon is Normal) around its current position, so a scouting summon
+        /// genuinely extends the team's sight rather than just adding a body to the field.
+        /// Recomputed fresh every Draw call (cheap - the map is small and this is pure hex math,
+        /// no caching needed) rather than tracked incrementally, so it always reflects the current
+        /// frame's positions with no stale-state risk. No persistent "previously explored" memory
+        /// exists - a tile not currently in this set is drawn fully fogged every time, even one
+        /// the team saw moments ago. See GetSilhouetteTilesForTeam for the band just past this -
+        /// Track (StatusEffect.SilhouetteExtraRangeOverride) widens THAT band instead of this one,
+        /// on request, so it's handled entirely there, not here.
         /// </summary>
         private HashSet<(int col, int row)> GetVisibleTilesForTeam(BaseUnit teamRoot)
         {
@@ -4194,6 +4234,38 @@ namespace SagesOfOzvaram
                 }
             }
             return visible;
+        }
+
+        /// <summary>How far (in tiles) PAST a unit's own ViewRange the Silhouette Zone reaches by default, on request - "always within a range of 3 beyond their range for all ranks, for now" (a flat offset, not its own Rank-driven table - simpler, and nothing asked for the band's own WIDTH to vary by Rank, only the full-vision radius it sits past). A unit with an active StatusEffect.SilhouetteExtraRangeOverride (e.g. Track: 5) uses that instead, for its own contribution only - see GetSilhouetteTilesForTeam.</summary>
+        private const int SilhouetteExtraRange = 3;
+
+        /// <summary>
+        /// The Silhouette Zone, implemented for real on request - previously cut from the first
+        /// Fog of War pass as a later refinement (see Fog of War's own doc: "a dimmer ring just
+        /// past full vision... deliberately left out... rather than guessed into existence past
+        /// what was actually asked for"). Every tile within ViewRange + SilhouetteExtraRange (or a
+        /// unit's own SilhouetteExtraRangeOverride, e.g. Track, instead of the flat default) of a
+        /// living team member - NOT just GetVisibleTilesForTeam's own (smaller) full-vision radius
+        /// - so the caller can tell "fully visible" (in GetVisibleTilesForTeam's result too) apart
+        /// from "silhouette-only" (in THIS result but not that one) apart from "fully hidden"
+        /// (in neither). A unit standing on a silhouette-only tile draws as a vague, unidentifiable
+        /// shape instead of being fully visible or fully invisible - see DrawUnitSilhouette.
+        /// </summary>
+        private HashSet<(int col, int row)> GetSilhouetteTilesForTeam(BaseUnit teamRoot)
+        {
+            var silhouette = new HashSet<(int col, int row)>();
+            foreach (var unit in _units.Where(u => u.IsAlive && GetTeamRoot(u) == teamRoot))
+            {
+                var unitHex = _hexGrid.WorldToHex(unit.Position);
+                int silhouetteOverride = unit.StatusEffects.Count > 0 ? unit.StatusEffects.Max(e => e.SilhouetteExtraRangeOverride) : 0;
+                int extraRange = silhouetteOverride > 0 ? silhouetteOverride : SilhouetteExtraRange;
+                foreach (var hex in _hexGrid.GetHexesInRadius(unitHex.col, unitHex.row, unit.ViewRange + extraRange))
+                {
+                    if (_hexGrid.IsInBounds(hex.col, hex.row))
+                        silhouette.Add(hex);
+                }
+            }
+            return silhouette;
         }
 
         /// <summary>
@@ -4279,6 +4351,27 @@ namespace SagesOfOzvaram
             silhouette.SetData(pixels);
             _silhouetteCache[unit.SpriteAssetPath] = silhouette;
             return silhouette;
+        }
+
+        /// <summary>
+        /// The Silhouette Zone's own draw (see GetSilhouetteTilesForTeam) - reuses the exact same
+        /// cached pure-white GetSilhouetteTexture the team-outline pass already builds, but as the
+        /// ENTIRE draw instead of an outline behind the real sprite: tinted a plain dim gray (not
+        /// a team color - that's identifying information a silhouette shouldn't give away), no
+        /// outline pass, no facing indicator, no HP bar, no name, no buff/affliction text. Exactly
+        /// "hints that there's something there, but can't be identified since it's far away."
+        /// </summary>
+        private void DrawUnitSilhouette(BaseUnit unit)
+        {
+            if (unit.SpriteTexture == null)
+                return;
+
+            float finalScale = 0.15f * unit.Scale;
+            var silhouette = GetSilhouetteTexture(unit);
+            Vector2 spriteSize = new Vector2(unit.SpriteTexture.Width * finalScale, unit.SpriteTexture.Height * finalScale);
+            Vector2 spritePos = unit.Position - (spriteSize / 2f);
+            _spriteBatch.Draw(silhouette, spritePos, null, new Color(90, 90, 90, 200), 0f,
+                            Vector2.Zero, finalScale, SpriteEffects.None, 0f);
         }
 
         /// <summary>
@@ -6583,9 +6676,14 @@ namespace SagesOfOzvaram
                 // DrawUnitDetailBox) - clicking the same unit again, or empty space, closes it.
                 // View Map only (CanShowUnitDetailBox) - see its own doc comment for why it's
                 // restricted to just that one mode instead of excluding every other mode by name.
+                // Bug fix, on request alongside DrawUnitDetailBox's own "Unknown Entity" fix: a
+                // fully-hidden unit (GetUnitVisibilityToPlayer) is excluded from the click match
+                // entirely - clicking an empty-looking tile shouldn't be able to select (and
+                // thereby confirm the existence of) something that isn't even drawn there.
                 if (CanShowUnitDetailBox)
                 {
-                    var clickedUnit = _units.FirstOrDefault(u => _hexGrid.WorldToHex(u.Position) == _selectedHex);
+                    var clickedUnit = _units.FirstOrDefault(u => _hexGrid.WorldToHex(u.Position) == _selectedHex
+                        && GetUnitVisibilityToPlayer(u) != UnitVisibility.Hidden);
                     _unitDetailBoxUnit = (clickedUnit != null && clickedUnit != _unitDetailBoxUnit) ? clickedUnit : null;
                 }
             }
@@ -6663,6 +6761,15 @@ namespace SagesOfOzvaram
             // every other mode already uses, just with a bigger radius for this one unit).
             HashSet<(int col, int row)> fogVisibleTiles = (!_testModeActive && _playerUnit != null)
                 ? GetVisibleTilesForTeam(GetTeamRoot(_playerUnit))
+                : null;
+
+            // Silhouette Zone, implemented for real on request - the band just past full vision
+            // (ViewRange + SilhouetteExtraRange) where a unit still shows as a vague, unidentified
+            // shape rather than being fully visible OR fully hidden. null under the exact same
+            // conditions fogVisibleTiles itself is (fog disabled entirely), so a null check on
+            // either one is equivalent - both null together means "draw everything normally."
+            HashSet<(int col, int row)> silhouetteTiles = (!_testModeActive && _playerUnit != null)
+                ? GetSilhouetteTilesForTeam(GetTeamRoot(_playerUnit))
                 : null;
 
             // Draw all hex tiles with colors
@@ -6976,21 +7083,34 @@ namespace SagesOfOzvaram
             // Draw units
             foreach (var unit in _units)
             {
-                // Fog of War: a unit standing on a tile outside the player's own team's current
-                // vision is skipped entirely - sprite, outline, HP bar, name, everything - rather
-                // than drawn dimmed, since a fogged-but-still-fully-visible unit wouldn't actually
-                // hide anything. A unit's own tile is always within its own ViewRange of itself
-                // (distance 0), so this never hides a unit from its own team.
-                if (fogVisibleTiles != null && !fogVisibleTiles.Contains(_hexGrid.WorldToHex(unit.Position)))
+                // Fog of War, now 3 tiers instead of 2 (Silhouette Zone, on request): a unit
+                // beyond even the Silhouette band (ViewRange + SilhouetteExtraRange) is skipped
+                // entirely - sprite, outline, HP bar, name, everything. A unit's own tile is
+                // always within its own ViewRange of itself (distance 0), so this never hides a
+                // unit from its own team.
+                var unitHex = _hexGrid.WorldToHex(unit.Position);
+                bool inFullVision = fogVisibleTiles == null || fogVisibleTiles.Contains(unitHex);
+                bool inSilhouetteRange = silhouetteTiles == null || silhouetteTiles.Contains(unitHex);
+                if (!inSilhouetteRange)
                     continue;
 
                 // Invisibility (on request, e.g. Camouflage) - same all-or-nothing skip as Fog of
-                // War just above, layered on top of it rather than replacing it: a unit still has
-                // to be within Fog of War's own vision range to even reach this check, and now
-                // ALSO has to not be invisible (or have an enemy close enough to reveal it) to
-                // actually get drawn. See IsHiddenByInvisibility.
+                // War just above, layered on top of EITHER vision tier (an invisible unit stays
+                // hidden even within the Silhouette band, not just full vision) rather than
+                // replacing it: a unit still has to be within at least silhouette range to even
+                // reach this check, and now ALSO has to not be invisible (or have an enemy/Track
+                // close enough to reveal it) to be drawn at all, in any form. See IsHiddenByInvisibility.
                 if (IsHiddenByInvisibility(unit))
                     continue;
+
+                // Silhouette Zone: visible in principle (passed both checks above) but beyond
+                // full vision - draws as a vague, unidentified shape ONLY, nothing else, then
+                // skips straight to the next unit (no outline/HP/name/status for it).
+                if (!inFullVision)
+                {
+                    DrawUnitSilhouette(unit);
+                    continue;
+                }
 
                 if (unit.SpriteTexture != null)
                 {
@@ -7691,6 +7811,24 @@ namespace SagesOfOzvaram
         /// </summary>
         private void DrawUnitDetailBox(BaseUnit unit, Vector2 viewportSize)
         {
+            // Bug fix, reported directly with a screenshot: clicking a Silhouette-tier unit (the
+            // new Fog of War band - see GetUnitVisibilityToPlayer) opened this exact box, with the
+            // unit's full Name/stats/Abilities/Active Effects - a vague, unidentified shape on
+            // screen shouldn't unlock full identification the instant it's clicked. Also covers
+            // the (shouldn't-be-reachable-via-click, but cheap to guard anyway) case where a unit
+            // goes fully Hidden while its own box is still open, e.g. it walked out of range.
+            if (GetUnitVisibilityToPlayer(unit) != UnitVisibility.Full)
+            {
+                DrawLinesBox(new List<string>
+                {
+                    "Unknown Entity",
+                    new string('-', 28),
+                    "You can't identify this from here.",
+                    "Move closer to reveal it.",
+                }, viewportSize);
+                return;
+            }
+
             var lines = new List<string> { unit.Name };
             lines.AddRange(GetUnitStatLines(unit));
 
@@ -7704,14 +7842,19 @@ namespace SagesOfOzvaram
             var sourceLines = GetBuffDebuffSourceLines(unit);
             lines.AddRange(sourceLines.Count > 0 ? sourceLines : new List<string> { "None" });
 
-            // Bug fix, reported directly with a screenshot on a narrower laptop display: an
-            // Ability's own description (e.g. Summon Portal's full sentence) is far wider than
-            // any stat line this box was originally sized for, so the box's width - driven by
-            // its single WIDEST line (MeasureString on a multi-line string measures the widest
-            // row) - could exceed the viewport entirely, centering it with a negative X and
-            // clipping text off BOTH edges at once with nothing readable in the middle. Word-wrap
-            // any line wider than the box's own max width instead of letting the box itself grow
-            // past the screen.
+            DrawLinesBox(lines, viewportSize);
+        }
+
+        /// <summary>
+        /// The actual box-drawing tail DrawUnitDetailBox (and its own "Unknown Entity" Silhouette
+        /// case) share: word-wraps any line wider than the box's own max width instead of letting
+        /// the box grow past the screen (bug fix, reported directly with a screenshot on a
+        /// narrower laptop display - the box's width is driven by its single WIDEST line, which
+        /// could exceed the viewport entirely and clip text off both edges at once), then clamps
+        /// the final position to stay fully on-screen regardless of content size.
+        /// </summary>
+        private void DrawLinesBox(List<string> lines, Vector2 viewportSize)
+        {
             float maxTextWidth = Math.Max(220f, viewportSize.X - 120f);
             var wrapped = WrapLines(lines, maxTextWidth);
 
@@ -7893,6 +8036,7 @@ namespace SagesOfOzvaram
             if (effect.DamagePercentMaxHPPerAction > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerAction * 100f:0}% HP/action");
             if (effect.DamageTakenPercentBonus > 0f) parts.Add($"+{effect.DamageTakenPercentBonus * 100f:0}% dmg taken");
             if (effect.InvisibilityRevealRange > 0) parts.Add($"hidden beyond {effect.InvisibilityRevealRange} tiles");
+            if (effect.SilhouetteExtraRangeOverride > 0) parts.Add($"Silhouette Zone widened to {effect.SilhouetteExtraRangeOverride} tiles past vision");
             if (effect.RestrictsActions) parts.Add("restricts actions");
             if (effect.PreventsMovement) parts.Add("no movement");
 
