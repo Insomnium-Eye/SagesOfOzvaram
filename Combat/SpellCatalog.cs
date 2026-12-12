@@ -143,12 +143,12 @@ namespace SagesOfOzvaram.Combat
         public static readonly SpellCard FlameBurst = new SpellCard(
             "Flame Burst",
             "Erupts in a 3-tile ring of fire around the caster, dealing low magic damage to every enemy caught in "
-                + "it with a 70% chance to set them Burning.",
+                + "it with a 70% chance to inflict Weak Burning.",
             HeroClass.Sorcerer,
             new Move("Flame Burst", "A bloom of fire blasts outward from the caster in every direction.",
                 apCost: 1, mpCost: 4, range: 0, baseAccuracy: 0.85f, baseDamage: 3,
                 intelligenceDivisor: 4f, damageType: DamageType.Magical,
-                hitsRadiusAroundSelf: 3, inflictsStatusEffect: "Burning", statusEffectChance: 0.70f,
+                hitsRadiusAroundSelf: 3, inflictsStatusEffect: "Weak Burning", statusEffectChance: 0.70f,
                 statusDurationTurns: 3),
             "imgs/Cards/Spells/Flames_CardArt");
 
@@ -190,7 +190,7 @@ namespace SagesOfOzvaram.Combat
             new Move("Fireball", "Fire given form and hurled with intent.",
                 apCost: 1, mpCost: 6, range: 5, baseAccuracy: 0.80f, baseDamage: 12,
                 intelligenceDivisor: 2f, damageType: DamageType.Magical,
-                inflictsStatusEffect: "Burning", statusEffectChance: 0.25f, statusDurationTurns: 3,
+                inflictsStatusEffect: "Weak Burning", statusEffectChance: 0.25f, statusDurationTurns: 3,
                 animationType: AttackAnimationType.Shooting),
             "imgs/Cards/Spells/Fireball_CardArt");
 

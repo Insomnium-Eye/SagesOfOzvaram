@@ -397,6 +397,9 @@ namespace SagesOfOzvaram
         private Weapon _pendingSourceWeapon;
         private List<BaseUnit> _targetCandidates = new List<BaseUnit>();
 
+        /// <summary>Every living Tree in range of a basic weapon Attack currently being targeted (on request, "units must be able to attack trees") - populated alongside _targetCandidates by ConfirmAttackMenuSelection, cleared wherever _targetCandidates.Clear() is, and resolved through ExecuteAttackOnTree rather than AttackResolver (which is BaseUnit-only). Deliberately NOT populated for a spell-as-attack cast (CastSpellAsAttack) - "attack a tree" was only ever asked about weapon attacks.</summary>
+        private List<Tree> _treeTargetCandidates = new List<Tree>();
+
         // Set only when _pendingMove came from casting a SpellCard (via the Cards menu) rather
         // than a weapon/racial attack - lets ExecutePendingAttack/CancelTargeting know to remove
         // the card from hand on a successful cast, and to return to the Cards menu (not the
@@ -431,20 +434,40 @@ namespace SagesOfOzvaram
         /// <summary>Every armed Trap currently on the battlefield - see Objects.Trap for why this is its own list rather than living in _units.</summary>
         private List<Trap> _placedTraps = new List<Trap>();
 
-        /// <summary>Every currently-burning grass tile (Burning's own wildfire-spread mechanic, on request) - see Objects.FlameTile/Game1.TickFireAndFlames for why this is its own list rather than living in _units, same reasoning Trap already established.</summary>
+        /// <summary>Every currently-burning grass tile (Weak Burning's own wildfire-spread mechanic, on request) - see Objects.FlameTile/Game1.TickFireAndFlames for why this is its own list rather than living in _units, same reasoning Trap already established.</summary>
         private List<FlameTile> _flameTiles = new List<FlameTile>();
+
+        /// <summary>Every grass object currently on the map (see Objects.GrassPatch's own doc comment - "fully migrate grass to a MapObject instance") - seeded once per "grass" tile whenever Arena/Test Mode's map is (re)built, see SeedMapObjects. Scoped to Arena/Test Mode only; Open World keeps using Maps.Tile.HasGrassObject for its own purely decorative tufts (see GrassPatch's doc comment for why).</summary>
+        private List<GrassPatch> _grassPatches = new List<GrassPatch>();
+
+        /// <summary>Every Tree currently standing on the map (see Objects.Tree) - see SeedMapObjects/SpawnTree/RemoveTree. Deliberately not in _units - a Tree is a MapObject, not a BaseUnit (see Tree's own doc comment).</summary>
+        private List<Tree> _trees = new List<Tree>();
+
+        /// <summary>How many Trees drop per Forest tile, on request ("sparser - a chance per Forest tile") - no exact number was given, so this is a judgment call landing on the sparser end.</summary>
+        private const float TreeSpawnChancePerForestTile = 0.30f;
 
         /// <summary>Which TurnSystem.CurrentTurn TickFireAndFlames last actually ran its once-per-round tick for - guards against re-ticking every individual unit's own turn-start (TurnSystem.UnitTurnStarted fires once per unit, several times per round), since fire/wildfire spread reads as a once-per-ROUND cadence, not once per unit's own turn the way Poisoned's end-of-own-turn tick does.</summary>
         private int _lastFireTickTurn = -1;
 
         private readonly Random _fireRandom = new Random();
 
-        private const int BurningDamagePerTick = 4;
-        private const int BurningDefaultDurationTurns = 3;
-        private const float BurningSpreadChance = 0.40f;
+        /// <summary>RNG for every non-fire MapObject roll (tree spawn density, hit/crit rolls for an attack resolved against a Tree) - kept separate from _fireRandom purely for readability, not because the two need independent seeding.</summary>
+        private readonly Random _mapObjectRandom = new Random();
+
+        /// <summary>Weak Burning's own per-tick damage - "Weak" since severity is baked directly into the StatusEffect's own Name, same convention Weak Blind/Weak Root/Weak Invisibility already established (no numbers above this tier exist yet).</summary>
+        private const int WeakBurningDamagePerTick = 4;
+        private const int WeakBurningDefaultDurationTurns = 3;
+        private const float WeakBurningSpreadChance = 0.40f;
         private const int FlameTileDamage = 4;
-        private const int FlameTileDurationTurns = 3;
+
+        /// <summary>How many of its own round-ticks a burning GRASS tile survives before going out, on request (lowered from an original first-pass guess of 3) - see TickFireAndFlames/TryIgniteTile. Once it does, the tile's grass is fully gone, not just its drawn tuft - see TryIgniteTile's own TileType rewrite.</summary>
+        private const int FlameTileDurationTurns = 2;
         private const float FlameTileAdjacentIgniteChance = 0.40f;
+
+        /// <summary>How many of its own round-ticks a burning TREE survives before it's fully consumed - on request ("trees take 4 turns to burn"). A full-HP (10) Tree always dies well before this many ticks at TreeBurnDamagePerTick (3/tick = 12 over 4 ticks > 10 HP) - this is backdrop flavor for "about how long a tree takes to burn down," not an independent countdown separate from its own HP; see TickFireAndFlames.</summary>
+        private const int TreeBurnDurationTurns = 4;
+        private const int TreeBurnDamagePerTick = 3;
+        private const float FlameTileTreeAdjacentIgniteChance = 0.30f;
 
         /// <summary>Cached placeholder sprite for every Trap (loaded once in LoadContent) - reuses the same generic Pawn placeholder several summons without unique art already use, just drawn smaller and tinted (see Draw's trap-rendering pass) rather than loaded per-instance.</summary>
         private Texture2D _trapSpriteTexture;
@@ -821,6 +844,7 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            SeedMapObjects();
             _droppedItems.Clear();
             _summonPlacementModeActive = false;
             _portalPlacementModeActive = false;
@@ -925,6 +949,7 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            SeedMapObjects();
             _droppedItems.Clear();
             _summonPlacementModeActive = false;
             _portalPlacementModeActive = false;
@@ -997,6 +1022,13 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            // Open World has no combat/fire/Consume Grass at all (see Objects.GrassPatch's own
+            // doc comment) - no SeedMapObjects call here, just drop whatever Arena/Test Mode left
+            // behind rather than carrying it over into a mode that can never interact with it
+            // (the Map instance those blocking markers were registered on is already gone too -
+            // _map was reassigned to the new chunk above).
+            _grassPatches.Clear();
+            _trees.Clear();
             _droppedItems.Clear();
             _summonPlacementModeActive = false;
             _portalPlacementModeActive = false;
@@ -2535,7 +2567,7 @@ namespace SagesOfOzvaram
         /// reflects whatever just changed (AP spent, a neighboring tile that opened up, ...).
         /// </summary>
         private List<TurnMenuOption> GetTurnMenuOptions() =>
-            TurnMenuBuilder.Build(_playerUnit, GameMode.Combat, _hexGrid, _map, _units, _droppedItems);
+            TurnMenuBuilder.Build(_playerUnit, GameMode.Combat, _hexGrid, _map, _units, _droppedItems, IsStandingOnGrass(_playerUnit));
 
         /// <summary>
         /// Handle input on the player unit's turn menu: W/S or mouse-hover to highlight an
@@ -3867,10 +3899,16 @@ namespace SagesOfOzvaram
             }
 
             var validTargets = GetValidAttackTargets(move, sourceWeapon);
-            if (validTargets.Count == 0)
+
+            // Trees (on request, "units must be able to attack trees") only ever come into play
+            // for a single-target weapon swing, same restriction HitsAllAdjacent/HitsRadiusAroundSelf
+            // moves already get here implicitly by never reaching this check.
+            var validTreeTargets = !move.HitsAllAdjacent ? GetValidTreeAttackTargets(move, sourceWeapon) : new List<Tree>();
+
+            if (validTargets.Count == 0 && validTreeTargets.Count == 0)
             {
                 ShowCombatMessage($"Nothing in range for {move.Name}.");
-                return; // nothing alive in range to hit
+                return; // nothing alive/standing in range to hit
             }
 
             if (move.HitsAllAdjacent)
@@ -3881,16 +3919,26 @@ namespace SagesOfOzvaram
             }
 
             _targetCandidates = validTargets;
+            _treeTargetCandidates = validTreeTargets;
             _attackMenuActive = false;
             _targetingModeActive = true;
         }
 
-        /// <summary>True if `unit` is currently standing on a tile with a grass object on it (Maps.Tile.HasGrassObject) - shared by ExecuteConsume and OpenAbilitiesMenu/GetAbilitySourceLines so "is Consume Grass usable right now" is computed exactly one way.</summary>
+        /// <summary>Every living Tree within `move`'s effective Range of the player's current position - the Tree-flavored mirror of GetValidAttackTargets, see _treeTargetCandidates.</summary>
+        private List<Tree> GetValidTreeAttackTargets(Move move, Weapon sourceWeapon)
+        {
+            var attackerHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, sourceWeapon);
+            return _trees.Where(t => t.IsActive
+                    && _hexGrid.GetDistance(attackerHex.col, attackerHex.row, t.Tile.col, t.Tile.row) <= range)
+                .ToList();
+        }
+
+        /// <summary>True if `unit` is currently standing on a tile with a live GrassPatch on it (Objects.GrassPatch, _grassPatches) - shared by ExecuteConsume and OpenAbilitiesMenu/GetAbilitySourceLines so "is Consume Grass usable right now" is computed exactly one way.</summary>
         private bool IsStandingOnGrass(BaseUnit unit)
         {
             var hex = _hexGrid.WorldToHex(unit.Position);
-            var tile = _map.GetTile(hex.col, hex.row);
-            return tile != null && tile.HasGrassObject;
+            return _grassPatches.Any(g => g.Tile == hex);
         }
 
         /// <summary>
@@ -3983,12 +4031,11 @@ namespace SagesOfOzvaram
             }
 
             var hex = _hexGrid.WorldToHex(_playerUnit.Position);
-            var tile = _map.GetTile(hex.col, hex.row);
 
             _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(move, null));
             _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - move.MPCost);
 
-            tile.GrassConsumed = true;
+            _grassPatches.RemoveAll(g => g.Tile == hex);
             _droppedItems.Add(new DroppedItem(ConsumableCatalog.ManaPowder, _playerUnit.Position));
 
             ShowCombatMessage($"{_playerUnit.Name} consumes the grass, leaving behind a pinch of Mana Powder.");
@@ -4443,7 +4490,7 @@ namespace SagesOfOzvaram
         }
 
         /// <summary>
-        /// Burning/wildfire tick, subscribed to TurnSystem.UnitTurnStarted right alongside
+        /// Fire/wildfire tick, subscribed to TurnSystem.UnitTurnStarted right alongside
         /// ApplyManaAuras - but, unlike every effect that fires once per UNIT's own turn
         /// (Poisoned, mana auras), this one only actually runs once per full ROUND (guarded by
         /// _lastFireTickTurn), since "spreads every turn" was asked about fire as a whole
@@ -4451,25 +4498,36 @@ namespace SagesOfOzvaram
         /// boundary specifically - a judgment call made for this feature alone, not a retrofit
         /// of how every other timed effect in the game already ticks.
         ///
-        /// Three things happen, in order, every time this actually fires: (1) every living
-        /// Burning unit takes BurningDamagePerTick flat true damage and has a BurningSpreadChance
-        /// chance to spread a fresh Burning onto one random living adjacent unit of ANY team that
-        /// doesn't already have it ("a chance to 'spread' to adjacent units, regardless of
-        /// faction or affiliation"); (2) every Burning unit also ignites the grass tile it's
-        /// standing on AND every grass tile adjacent to it ("When a GRASS tile has a burning
-        /// unit on it, or is adjacent to it, cause it to burn as well, spawning a 'Flame'" -
-        /// TryIgniteTile); (3) every already-burning FlameTile deals the same flat damage to
-        /// whoever's standing directly on it (always igniting them too, no chance roll - "Units
-        /// directly on top of a burning tile are also set on fire"), rolls
-        /// FlameTileAdjacentIgniteChance separately for each living unit merely ADJACENT to it
-        /// ("adjacent ones only have a chance... to burn"), and also tries to ignite every
-        /// adjacent grass tile too - the true wildfire chain ("lets make it so that the fire
+        /// Four things happen, in order, every time this actually fires: (1) every living Weak
+        /// Burning unit takes WeakBurningDamagePerTick flat true damage and has a
+        /// WeakBurningSpreadChance chance to spread a fresh Weak Burning onto one random living
+        /// adjacent unit of ANY team that doesn't already have it ("a chance to 'spread' to
+        /// adjacent units, regardless of faction or affiliation"); (2) every Weak Burning unit
+        /// also ignites the grass tile it's standing on AND every grass tile adjacent to it
+        /// ("When a GRASS tile has a burning unit on it, or is adjacent to it, cause it to burn
+        /// as well, spawning a 'Flame'" - TryIgniteTile); (3) every already-burning FlameTile
+        /// deals the same flat damage to whoever's standing directly on it (always igniting them
+        /// too, no chance roll - "Units directly on top of a burning tile are also set on
+        /// fire"), rolls FlameTileAdjacentIgniteChance separately for each living unit merely
+        /// ADJACENT to it ("adjacent ones only have a chance... to burn"), tries to ignite a Tree
+        /// standing directly on it (always) or adjacent to it (FlameTileTreeAdjacentIgniteChance
+        /// - "if a fire is adjacent to a tree, it has a 30% chance of spreading to the tree, with
+        /// 100% chance if the fire is right on top of it"), and also tries to ignite every
+        /// adjacent GRASS tile too - the true wildfire chain ("lets make it so that the fire
         /// keeps spreading"), which naturally terminates once it runs out of nearby grass to
         /// burn (TryIgniteTile refuses a tile whose grass is already gone, whether never-grass
-        /// or already-consumed by an earlier ignition) rather than needing its own separate
-        /// stop condition. A FlameTile burns itself out (removed from _flameTiles) after
-        /// FlameTileDurationTurns rounds of its own, independent of how long any given victim's
-        /// own Burning status happens to last.
+        /// or already-consumed by an earlier ignition) rather than needing its own separate stop
+        /// condition; (4) every already-burning Tree takes TreeBurnDamagePerTick flat damage
+        /// (mitigated normally, via DamageType.Fire - unlike a unit's own true-damage Weak
+        /// Burning tick) and counts another fire-tick toward TreeBurnDurationTurns ("trees take 4
+        /// turns to burn, taking 3 damage per fire 'tick'") - force-finished (DiedToFire set,
+        /// removed by Update's own death sweep) once that count is reached even if its own HP
+        /// math alone wouldn't quite finish the job yet (10 HP vs. 3/tick normally finishes it
+        /// within 4 ticks anyway, but an already-damaged tree could otherwise linger smoldering
+        /// past its own stated burn time). A FlameTile burns itself out (removed from
+        /// _flameTiles, its tile's own Type permanently changed away from "grass" - "the grass is
+        /// fully removed when the fire is gone") after FlameTileDurationTurns rounds of its own,
+        /// independent of how long any given victim's own Weak Burning status happens to last.
         /// </summary>
         private void TickFireAndFlames(BaseUnit unitWhoseTurnStarted)
         {
@@ -4477,12 +4535,12 @@ namespace SagesOfOzvaram
                 return;
             _lastFireTickTurn = _turnSystem.CurrentTurn;
 
-            foreach (var burningUnit in _units.Where(u => u.IsAlive && u.HasStatusEffect("Burning")).ToList())
+            foreach (var burningUnit in _units.Where(u => u.IsAlive && u.HasStatusEffect("Weak Burning")).ToList())
             {
-                burningUnit.ApplyTrueDamage(BurningDamagePerTick);
-                ShowCombatMessage($"{burningUnit.Name} burns for {BurningDamagePerTick} damage!");
+                burningUnit.ApplyTrueDamage(WeakBurningDamagePerTick);
+                ShowCombatMessage($"{burningUnit.Name} burns for {WeakBurningDamagePerTick} damage!");
 
-                var source = burningUnit.StatusEffects.FirstOrDefault(e => e.Name == "Burning")?.Source;
+                var source = burningUnit.StatusEffects.FirstOrDefault(e => e.Name == "Weak Burning")?.Source;
                 if (source != null)
                     burningUnit.AddAggro(source, 1);
 
@@ -4494,9 +4552,9 @@ namespace SagesOfOzvaram
                 if (!burningUnit.IsAlive)
                     continue; // the tick above may have just killed it - nothing left to spread from
 
-                if (_fireRandom.NextDouble() < BurningSpreadChance)
+                if (_fireRandom.NextDouble() < WeakBurningSpreadChance)
                 {
-                    var spreadCandidates = _units.Where(u => u != burningUnit && u.IsAlive && !u.HasStatusEffect("Burning")
+                    var spreadCandidates = _units.Where(u => u != burningUnit && u.IsAlive && !u.HasStatusEffect("Weak Burning")
                             && _hexGrid.GetDistance(hex.col, hex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) == 1)
                         .ToList();
                     if (spreadCandidates.Count > 0)
@@ -4520,58 +4578,165 @@ namespace SagesOfOzvaram
                         IgniteUnit(onTile, null);
                 }
 
+                TryIgniteTree(flame.Tile.col, flame.Tile.row, 1f);
+
                 foreach (var neighborHex in _hexGrid.GetNeighbors(flame.Tile.col, flame.Tile.row))
                 {
                     var adjacentUnit = _units.FirstOrDefault(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == neighborHex);
-                    if (adjacentUnit != null && !adjacentUnit.HasStatusEffect("Burning") && _fireRandom.NextDouble() < FlameTileAdjacentIgniteChance)
+                    if (adjacentUnit != null && !adjacentUnit.HasStatusEffect("Weak Burning") && _fireRandom.NextDouble() < FlameTileAdjacentIgniteChance)
                         IgniteUnit(adjacentUnit, null);
 
+                    TryIgniteTree(neighborHex.col, neighborHex.row, FlameTileTreeAdjacentIgniteChance);
                     TryIgniteTile(neighborHex.col, neighborHex.row);
                 }
 
                 flame.TurnsRemaining--;
             }
+
+            // "The grass is fully removed when the fire is gone" - the tile's own Type changes
+            // away from "grass" entirely (not just the GrassPatch, which was already removed from
+            // _grassPatches the instant it ignited) the moment its FlameTile burns itself out, so
+            // a burned-out tile reads as scorched ground, not a green grass tile that merely lost
+            // its tuft.
+            foreach (var expiring in _flameTiles.Where(f => f.TurnsRemaining <= 0))
+            {
+                var tile = _map.GetTile(expiring.Tile.col, expiring.Tile.row);
+                if (tile != null)
+                    tile.Type = "dirt";
+            }
             _flameTiles.RemoveAll(f => f.TurnsRemaining <= 0);
+
+            foreach (var tree in _trees.Where(t => t.IsActive && t.IsBurning).ToList())
+            {
+                tree.TakeDamage(TreeBurnDamagePerTick, DamageType.Fire);
+                tree.FireTicksEndured++;
+                ShowCombatMessage($"A Tree burns for {TreeBurnDamagePerTick} damage!");
+
+                bool finishedBurning = !tree.IsActive;
+                if (!finishedBurning && tree.FireTicksEndured >= TreeBurnDurationTurns)
+                {
+                    // Force-finished, on request ("trees take 4 turns to burn") - guarantees the
+                    // stated burn time even for a tree that entered the fire already damaged,
+                    // rather than leaving it smoldering indefinitely once the tick count runs out.
+                    tree.HP = 0;
+                    tree.IsActive = false;
+                    finishedBurning = true;
+                }
+
+                if (finishedBurning)
+                {
+                    tree.DiedToFire = true;
+                    ShowCombatMessage("The Tree burns down, leaving a pile of Ash.");
+                    _droppedItems.Add(new DroppedItem(ConsumableCatalog.Ash, _hexGrid.HexToWorld(tree.Tile.col, tree.Tile.row)));
+                    RemoveTree(tree);
+                }
+            }
         }
 
-        /// <summary>Applies (or refreshes, taking the longer duration - same rule every other duration-based affliction uses) a plain Burning StatusEffect with no real "attacker" behind it, e.g. a FlameTile's own ignition or Burning's unit-to-unit spread - `source` is credited for aggro same as a real attacker (null for a FlameTile, which has no single stable owner once a wildfire's spread several tiles deep).</summary>
+        /// <summary>Applies (or refreshes, taking the longer duration - same rule every other duration-based affliction uses) a plain Weak Burning StatusEffect with no real "attacker" behind it, e.g. a FlameTile's own ignition or Weak Burning's unit-to-unit spread - `source` is credited for aggro same as a real attacker (null for a FlameTile, which has no single stable owner once a wildfire's spread several tiles deep).</summary>
         private void IgniteUnit(BaseUnit unit, BaseUnit source)
         {
-            int turns = Math.Max(unit.GetStatusEffectTurnsRemaining("Burning"), BurningDefaultDurationTurns);
+            int turns = Math.Max(unit.GetStatusEffectTurnsRemaining("Weak Burning"), WeakBurningDefaultDurationTurns);
             unit.ApplyStatusEffect(new StatusEffect
             {
-                Name = "Burning",
+                Name = "Weak Burning",
                 Type = StatusEffectType.Affliction,
                 TurnsRemaining = turns,
                 Source = source,
             });
         }
 
+        /// <summary>Sets IsBurning on the living, not-yet-burning Tree (if any) standing at (col, row), subject to `chance` (1f = always, used for a FlameTile's own tile; FlameTileTreeAdjacentIgniteChance otherwise) - see TickFireAndFlames/Objects.Tree.</summary>
+        private void TryIgniteTree(int col, int row, float chance)
+        {
+            var tree = _trees.FirstOrDefault(t => t.IsActive && !t.IsBurning && t.Tile == (col, row));
+            if (tree == null)
+                return;
+
+            if (chance < 1f && _fireRandom.NextDouble() >= chance)
+                return;
+
+            tree.IsBurning = true;
+        }
+
         /// <summary>
-        /// Tries to ignite the grass object (Maps.Tile.HasGrassObject) at (col, row) into a new
-        /// FlameTile - on request, fire only spreads to GRASS tiles for now. No-ops silently if
-        /// out of bounds, the tile has no grass object right now (never was grass, or its grass
-        /// is already Consumed - either from an earlier ignition or an Aetherfluff Beetle eating
-        /// it), or a FlameTile is already burning there. Marks the tile's own GrassConsumed
-        /// true immediately, same flag/meaning ExecuteConsume already uses - this is also what
-        /// makes the wildfire chain (TickFireAndFlames) naturally run out of fuel instead of
-        /// spreading forever: once every reachable grass tile has burned once, there's nothing
-        /// left for TryIgniteTile to catch.
+        /// Tries to ignite the live GrassPatch (if any, see Objects.GrassPatch/_grassPatches) at
+        /// (col, row) into a new FlameTile - on request, fire only spreads to GRASS tiles for
+        /// now. No-ops silently if out of bounds, there's no live GrassPatch right now (never had
+        /// one, or it's already been removed - either from an earlier ignition or an Aetherfluff
+        /// Beetle's Consume eating it), or a FlameTile is already burning there. Removes the
+        /// GrassPatch immediately - this is also what makes the wildfire chain (TickFireAndFlames)
+        /// naturally run out of fuel instead of spreading forever: once every reachable grass tile
+        /// has burned once, there's nothing left for TryIgniteTile to catch. The tile's own Type
+        /// is changed away from "grass" entirely once the resulting FlameTile later burns out, not
+        /// here - see TickFireAndFlames.
         /// </summary>
         private void TryIgniteTile(int col, int row)
         {
             if (!_hexGrid.IsInBounds(col, row))
                 return;
 
-            var tile = _map.GetTile(col, row);
-            if (tile == null || !tile.HasGrassObject)
+            var patch = _grassPatches.FirstOrDefault(g => g.Tile == (col, row));
+            if (patch == null)
                 return;
 
             if (_flameTiles.Any(f => f.Tile == (col, row)))
                 return;
 
-            tile.GrassConsumed = true;
-            _flameTiles.Add(new FlameTile { Tile = (col, row), TurnsRemaining = FlameTileDurationTurns });
+            _grassPatches.Remove(patch);
+            _flameTiles.Add(new FlameTile((col, row), FlameTileDurationTurns));
+        }
+
+        /// <summary>
+        /// Seeds _grassPatches (one per "grass" tile) and _trees (a sparse TreeSpawnChancePerForestTile
+        /// roll per "forest" tile) fresh for whatever map was just built - called by EnterTestMode/
+        /// EnterOriginalMode right after _map is assigned. Not called for Open World, which has no
+        /// combat/fire/Consume Grass at all (see GrassPatch's own doc comment) and keeps using
+        /// Maps.Tile.HasGrassObject for its purely decorative tufts instead.
+        /// </summary>
+        private void SeedMapObjects()
+        {
+            // Whatever _grassPatches/_trees held over from the previous match belonged to a Map
+            // instance that's already been replaced (_map was reassigned before this runs) - its
+            // own blocking markers are gone along with it, so there's nothing to unregister here,
+            // just the stale Game1-level lists to clear before reseeding against the new map.
+            _grassPatches.Clear();
+            _trees.Clear();
+
+            for (int col = 0; col < _hexGrid.Width; col++)
+            {
+                for (int row = 0; row < _hexGrid.Height; row++)
+                {
+                    var tile = _map.GetTile(col, row);
+                    if (tile == null)
+                        continue;
+
+                    if (tile.Type == "grass")
+                        _grassPatches.Add(new GrassPatch((col, row)));
+                    else if (tile.Type == "forest" && _mapObjectRandom.NextDouble() < TreeSpawnChancePerForestTile)
+                        SpawnTree(col, row);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Places a new Tree at (col, row) - adds it to _trees and registers a Blocking
+        /// Maps.MapObject on the tile (BlockerId) so Maps.Pathfinder.IsPassable's existing
+        /// Tile.Objects check treats the tile as solid ("units cant pass over it, and walk around
+        /// it when calculating paths") with no separate blocking-tile system needed.
+        /// </summary>
+        private void SpawnTree(int col, int row)
+        {
+            var tree = new Tree((col, row)) { BlockerId = $"tree_{col}_{row}" };
+            _map.AddObject(new Maps.MapObject(tree.BlockerId, "tree", null, col, row) { Blocking = true, Walkable = false });
+            _trees.Add(tree);
+        }
+
+        /// <summary>Removes a dead/burned-down Tree from _trees and un-registers its pathfinding-blocking marker (see SpawnTree) - called once, right before dropping its Wood/Ash.</summary>
+        private void RemoveTree(Tree tree)
+        {
+            _map.RemoveObject(tree.BlockerId);
+            _trees.Remove(tree);
         }
 
         /// <summary>
@@ -6343,6 +6508,67 @@ namespace SagesOfOzvaram
             _pendingSpellCard = null;
             _targetingFromCardMenu = false;
             _targetCandidates.Clear();
+            _treeTargetCandidates.Clear();
+
+            _turnMenuIndex = 0;
+            _turnMenuActive = true;
+        }
+
+        /// <summary>
+        /// Resolve a basic weapon Attack against a Tree instead of a BaseUnit (on request, "units
+        /// must be able to attack trees") - Trees aren't BaseUnits, so Combat.AttackResolver can't
+        /// target one; this reuses the same Move.GetHitChance/GetDamageBreakdown formulas (both
+        /// already tolerate a null `target`) rather than inventing a parallel damage formula, just
+        /// without anything that needs a real BaseUnit target (backstab, Marked, crits still roll
+        /// normally). Mirrors ExecutePendingAttack's own AP/MP spend and menu-state reset.
+        /// </summary>
+        private void ExecuteAttackOnTree(Tree tree)
+        {
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, _pendingSourceWeapon));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
+            if (_pendingMove.RequiredAmmoType.HasValue)
+                _playerUnit.TryConsumeAmmo(_pendingMove.RequiredAmmoType.Value);
+            if (_pendingSourceWeapon != null)
+                _playerUnit.EquippedWeapon = _pendingSourceWeapon;
+
+            var attackerHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int distanceTiles = _hexGrid.GetDistance(attackerHex.col, attackerHex.row, tree.Tile.col, tree.Tile.row);
+
+            float hitChance = _pendingMove.GetHitChance(_playerUnit, null, _pendingSourceWeapon, distanceTiles);
+            if (_mapObjectRandom.NextDouble() > hitChance)
+            {
+                ShowCombatMessage($"{_playerUnit.Name} misses the Tree.");
+            }
+            else
+            {
+                bool crit = _mapObjectRandom.NextDouble() < _pendingMove.CritChance;
+                var damageCalc = _pendingMove.GetDamageBreakdown(_playerUnit, null, _pendingSourceWeapon);
+                int damage = damageCalc.Total;
+                if (crit)
+                    damage = (int)Math.Round(damage * _pendingMove.CritMultiplier);
+
+                tree.TakeDamage(damage, _pendingMove.DamageType);
+                ShowCombatMessage($"{_playerUnit.Name} hits the Tree for {damage} damage{(crit ? " (crit!)" : "")}!");
+
+                if (!tree.IsActive)
+                {
+                    ShowCombatMessage("The Tree falls, dropping a Wood.");
+                    _droppedItems.Add(new DroppedItem(ConsumableCatalog.Wood, _hexGrid.HexToWorld(tree.Tile.col, tree.Tile.row)));
+                    RemoveTree(tree);
+                }
+            }
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+
+            _targetingModeActive = false;
+            _attackMenuActive = false;
+            _pendingMove = null;
+            _pendingSourceWeapon = null;
+            _pendingSpellCard = null;
+            _targetingFromCardMenu = false;
+            _targetCandidates.Clear();
+            _treeTargetCandidates.Clear();
 
             _turnMenuIndex = 0;
             _turnMenuActive = true;
@@ -6580,7 +6806,14 @@ namespace SagesOfOzvaram
                 var clickedHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
                 var target = _targetCandidates.FirstOrDefault(u => _hexGrid.WorldToHex(u.Position) == clickedHex);
                 if (target != null)
+                {
                     ExecutePendingAttack(target);
+                    return;
+                }
+
+                var treeTarget = _treeTargetCandidates.FirstOrDefault(t => t.Tile == clickedHex);
+                if (treeTarget != null)
+                    ExecuteAttackOnTree(treeTarget);
             }
         }
 
@@ -6591,6 +6824,7 @@ namespace SagesOfOzvaram
             _pendingSourceWeapon = null;
             _pendingSpellCard = null;
             _targetCandidates.Clear();
+            _treeTargetCandidates.Clear();
 
             if (_targetingFromCardMenu)
             {
@@ -6836,7 +7070,7 @@ namespace SagesOfOzvaram
                 {
                     // Add a test object
                     string objectId = $"test_obj_{DateTime.Now.Ticks}";
-                    MapObject obj = new MapObject(objectId, "test", "tree_oak", _selectedHex.col, _selectedHex.row)
+                    Maps.MapObject obj = new Maps.MapObject(objectId, "test", "tree_oak", _selectedHex.col, _selectedHex.row)
                     {
                         Height = 1,
                         Blocking = true,
@@ -6920,6 +7154,18 @@ namespace SagesOfOzvaram
                 ? _flameTiles.Select(f => f.Tile).ToHashSet()
                 : null;
 
+            // Arena/Test Mode's real GrassPatch objects (Objects.GrassPatch, "fully migrate grass
+            // to a MapObject instance") - Open World has none of these seeded at all (see
+            // GrassPatch's own doc comment) and falls back to Maps.Tile.HasGrassObject below,
+            // which is all its purely decorative tufts ever needed.
+            HashSet<(int col, int row)> grassTiles = !_openWorldModeActive && _grassPatches.Count > 0
+                ? _grassPatches.Select(g => g.Tile).ToHashSet()
+                : null;
+
+            HashSet<(int col, int row)> treeTiles = _trees.Count > 0
+                ? _trees.Where(t => t.IsActive).Select(t => t.Tile).ToHashSet()
+                : null;
+
             // Draw all hex tiles with colors
             for (int col = 0; col < _hexGrid.Width; col++)
             {
@@ -6930,19 +7176,24 @@ namespace SagesOfOzvaram
                     Color fillColor = GetTileColor(tile?.Type ?? "grass");
                     DrawHexFilled(worldPos, fillColor, Color.DarkGray);
 
-                    // Every grass tile always has a grass object on it, on request (Maps.Tile.
-                    // HasGrassObject - true until an Aetherfluff Beetle's Consume eats it) - a
-                    // small procedural tuft, same "no real art yet" placeholder treatment the
+                    // A small procedural tuft, same "no real art yet" placeholder treatment the
                     // Portal/Trap already get, since no grass sprite asset exists.
-                    if (tile != null && tile.HasGrassObject)
+                    bool hasGrass = _openWorldModeActive
+                        ? (tile != null && tile.HasGrassObject)
+                        : (grassTiles != null && grassTiles.Contains((col, row)));
+                    if (hasGrass)
                         DrawGrassTuft(worldPos, col, row);
 
-                    // A burning grass tile (Objects.FlameTile, Burning's own wildfire-spread
-                    // mechanic) - its own grass object is already gone (TryIgniteTile marks it
-                    // GrassConsumed the instant it ignites), so this draws instead of the tuft,
-                    // never alongside it.
+                    // A burning grass tile (Objects.FlameTile, Weak Burning's own wildfire-spread
+                    // mechanic) - its own GrassPatch is already gone (TryIgniteTile removes it the
+                    // instant it ignites), so this draws instead of the tuft, never alongside it.
                     if (burningTiles != null && burningTiles.Contains((col, row)))
                         DrawFlameTile(worldPos);
+
+                    // A Tree (Objects.Tree, on request) - placeholder art, same reasoning as the
+                    // grass tuft above.
+                    if (treeTiles != null && treeTiles.Contains((col, row)))
+                        DrawTreePlaceholder(worldPos);
                 }
             }
 
@@ -6999,6 +7250,11 @@ namespace SagesOfOzvaram
 
                 foreach (var candidate in _targetCandidates)
                     DrawHexFilled(candidate.Position, new Color(220, 40, 40, 140), Color.Red);
+
+                // Trees (on request, "units must be able to attack trees") highlight the same way,
+                // just keyed off their own Tile position rather than a BaseUnit's Position.
+                foreach (var treeCandidate in _treeTargetCandidates)
+                    DrawHexFilled(_hexGrid.HexToWorld(treeCandidate.Tile.col, treeCandidate.Tile.row), new Color(220, 40, 40, 140), Color.Red);
 
                 var hoveredHexForTargeting = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
                 _hoveredAttackTarget = _targetCandidates.FirstOrDefault(u => _hexGrid.WorldToHex(u.Position) == hoveredHexForTargeting);
@@ -8170,19 +8426,19 @@ namespace SagesOfOzvaram
         /// "Knocked Down" is handled HERE instead (by name) since its real -75% accuracy penalty
         /// is a flat multiplier baked directly into Move.GetHitChance, not a StatusEffect field at
         /// all - this is purely a readable mirror of that, not a second source of truth for it.
-        /// "Burning" is handled the exact same way, for the exact same reason: its real damage/
-        /// spread/wildfire-ignition behavior all lives in Game1.TickFireAndFlames, keyed off the
-        /// unit's Name == "Burning" rather than any StatusEffect field, since a flat per-tick
-        /// damage number and grid-aware spread don't fit the generic %maxHP-tick/stat-bonus shape
-        /// every other field here mirrors.
+        /// "Weak Burning" is handled the exact same way, for the exact same reason: its real
+        /// damage/spread/wildfire-ignition behavior all lives in Game1.TickFireAndFlames, keyed
+        /// off the unit's Name == "Weak Burning" rather than any StatusEffect field, since a flat
+        /// per-tick damage number and grid-aware spread don't fit the generic %maxHP-tick/stat-
+        /// bonus shape every other field here mirrors.
         /// </summary>
         private List<string> GetStatusEffectDescriptorParts(BaseUnit unit, StatusEffect effect)
         {
             var parts = new List<string>();
             if (effect.Name == "Knocked Down")
                 parts.Add("-75% ACC");
-            if (effect.Name == "Burning")
-                parts.Add($"-{BurningDamagePerTick} dmg/turn, may spread");
+            if (effect.Name == "Weak Burning")
+                parts.Add($"-{WeakBurningDamagePerTick} dmg/turn, may spread");
 
             if (effect.StrengthBonus != 0) parts.Add($"{SignedNumber(effect.StrengthBonus)} STR");
             if (effect.AccuracyBonus != 0) parts.Add($"{SignedNumber(effect.AccuracyBonus)} ACC");
@@ -8260,6 +8516,34 @@ namespace SagesOfOzvaram
             Flame(-0.12f, 0.8f, 0.8f, new Color(200, 40, 20));
             Flame(0.12f, 0.8f, 0.9f, new Color(220, 70, 20));
             Flame(0f, 0.6f, 1f, new Color(255, 170, 40));
+        }
+
+        /// <summary>
+        /// Placeholder Tree sprite (Objects.Tree, on request - "create a placeholder tree icon")
+        /// - same "no real art yet" procedural treatment DrawGrassTuft/DrawFlameTile already get:
+        /// a brown trunk (DrawLineSimple) topped by 3 overlapping dark-green triangles standing in
+        /// for a canopy.
+        /// </summary>
+        private void DrawTreePlaceholder(Vector2 center)
+        {
+            float size = _hexGrid.TileSize;
+
+            Vector2 trunkBase = center + new Vector2(0f, 0.35f * size);
+            Vector2 trunkTop = center + new Vector2(0f, 0.05f * size);
+            DrawLineSimple(trunkBase, trunkTop, new Color(90, 60, 30), 4f);
+
+            void Canopy(float dx, float dy, float widthScale, float heightScale, Color color)
+            {
+                Vector2 baseCenter = center + new Vector2(dx * size, dy * size);
+                Vector2 left = baseCenter + new Vector2(-0.22f * size * widthScale, 0f);
+                Vector2 right = baseCenter + new Vector2(0.22f * size * widthScale, 0f);
+                Vector2 tip = baseCenter - new Vector2(0f, 0.45f * size * heightScale);
+                DrawFilledTriangle(left, right, tip, color);
+            }
+
+            Canopy(0f, 0.1f, 1f, 0.8f, new Color(27, 94, 32));
+            Canopy(0f, -0.05f, 0.85f, 0.9f, new Color(46, 125, 50));
+            Canopy(0f, -0.2f, 0.6f, 1f, new Color(76, 175, 80));
         }
 
         private Color GetTileColor(string tileType)

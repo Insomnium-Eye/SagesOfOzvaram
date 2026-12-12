@@ -1098,7 +1098,9 @@ namespace SagesOfOzvaram.Units
 
             var racialMods = RaceCatalog.GetModifiers(Race);
             float rawDamage = damage;
-            if (racialMods.DamageVulnerabilities.TryGetValue(damageType, out float vulnerabilityPercent))
+            float vulnerabilityPercent = racialMods.DamageVulnerabilities.TryGetValue(damageType, out float racialVulnerability) ? racialVulnerability : 0f;
+
+            if (vulnerabilityPercent > 0f)
             {
                 rawDamage *= 1f + vulnerabilityPercent;
                 breakdown.VulnerabilityPercent = vulnerabilityPercent;

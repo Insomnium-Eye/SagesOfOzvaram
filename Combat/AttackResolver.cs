@@ -430,26 +430,30 @@ namespace SagesOfOzvaram.Combat
                         Source = attacker,
                     });
                     break;
-                case "Burning":
+                case "Weak Burning":
                     // On request: "Burning is a DOT, it deals a FIXED amount of damage each
                     // turn. Additionally, it has a chance to 'spread' to adjacent units...
-                    // [and] certain tiles... grass tiles... spawning a 'Flame' [tile]." The
-                    // actual per-round damage/spread/wildfire-ignition logic all lives in
-                    // Game1.TickFireAndFlames instead of the usual generic TurnSystem dispatch
-                    // (unlike Poisoned's DamagePercentMaxHPPerTick) - Burning's own damage is a
-                    // flat number, not %maxHP, and its spread/ignition both need live HexGrid/Map
-                    // access TurnSystem doesn't have, so this just marks the unit Burning; this
+                    // [and] certain tiles... grass tiles... spawning a 'Flame' [tile]." Named
+                    // "Weak Burning" (not just "Burning"), on a later request, same severity-
+                    // baked-into-the-name convention Weak Blind/Weak Root/Weak Invisibility
+                    // already use - the 4-damage/tick number is specifically the WEAK tier's
+                    // number; nothing above Weak exists yet. The actual per-round damage/spread/
+                    // wildfire-ignition logic all lives in Game1.TickFireAndFlames instead of the
+                    // usual generic TurnSystem dispatch (unlike Poisoned's
+                    // DamagePercentMaxHPPerTick) - Weak Burning's own damage is a flat number, not
+                    // %maxHP, and its spread/ignition both need live HexGrid/Map access
+                    // TurnSystem doesn't have, so this just marks the unit Burning; this
                     // StatusEffect carries no numeric fields of its own (see
                     // Game1.GetStatusEffectDescriptorParts' own name-based special case for it,
                     // same treatment "Knocked Down" already gets, since the same "no stat
                     // effect" display bug Marked/Poisoned/Vital Shot each hit before their own
                     // field existed would otherwise hit this too). Take the longer of this and
-                    // any Burning already active, same refresh rule every other duration-based
+                    // any Weak Burning already active, same refresh rule every other duration-based
                     // affliction here already follows.
-                    int burningTurns = Math.Max(target.GetStatusEffectTurnsRemaining("Burning"), move.StatusDurationTurns);
+                    int burningTurns = Math.Max(target.GetStatusEffectTurnsRemaining("Weak Burning"), move.StatusDurationTurns);
                     target.ApplyStatusEffect(new StatusEffect
                     {
-                        Name = "Burning",
+                        Name = "Weak Burning",
                         Type = StatusEffectType.Affliction,
                         TurnsRemaining = burningTurns,
                         Source = attacker,

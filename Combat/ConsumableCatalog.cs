@@ -34,5 +34,17 @@ namespace SagesOfOzvaram.Combat
             "Mana Powder",
             "A fine, faintly shimmering dust ground from consumed grass - restores 10 MP the moment it's used.",
             restoreMP: 10, weight: 1);
+
+        /// <summary>Dropped by a Tree (Objects.Tree) defeated normally - any kill that ISN'T fire (see Ash below) - on request. Does nothing when used, for now (HealHP/RestoreMP/GrantAP all 0) - a placeholder resource with no crafting/building system to spend it on yet. Weight 1, same found-in-field convention as Meat/Mana Powder.</summary>
+        public static ConsumableItem Wood => new ConsumableItem(
+            "Wood",
+            "A rough-hewn log from a felled tree. Doesn't do anything on its own yet.",
+            weight: 1);
+
+        /// <summary>Dropped by a Tree defeated BY FIRE specifically (Game1.TickFireAndFlames' own kill - see Tree.DiedToFire), instead of Wood - on request. Same "does nothing yet" placeholder treatment as Wood.</summary>
+        public static ConsumableItem Ash => new ConsumableItem(
+            "Ash",
+            "The charred remains of a tree that burned down. Doesn't do anything on its own yet.",
+            weight: 1);
     }
 }

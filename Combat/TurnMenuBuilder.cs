@@ -24,7 +24,7 @@ namespace SagesOfOzvaram.Combat
     /// </summary>
     public static class TurnMenuBuilder
     {
-        public static List<TurnMenuOption> Build(BaseUnit unit, GameMode mode, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, IEnumerable<DroppedItem> droppedItems)
+        public static List<TurnMenuOption> Build(BaseUnit unit, GameMode mode, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, IEnumerable<DroppedItem> droppedItems, bool isStandingOnGrass = false)
         {
             var options = new List<TurnMenuOption>();
 
@@ -78,14 +78,11 @@ namespace SagesOfOzvaram.Combat
             // NOT drawn/equipped - its own category, distinct from Attack/Cards/Items. Shown only
             // once the unit actually has at least one AND can currently afford at least one of
             // them, same "don't offer what can't work" rule every option here already follows.
-            // standingOnGrass is passed through to GetAbilitiesFor since Consume Grass (the
-            // Aetherfluff Beetle's own ability) is only ever actually grantable while true - see
-            // AbilityCatalog.ConsumeGrass.
-            var abilityHex = grid.WorldToHex(unit.Position);
-            var abilityTile = map.GetTile(abilityHex.col, abilityHex.row);
-            bool standingOnGrass = abilityTile != null && abilityTile.HasGrassObject;
-
-            bool hasAffordableAbility = AbilityCatalog.GetAbilitiesFor(unit, standingOnGrass)
+            // isStandingOnGrass (computed by the caller against Objects.GrassPatch/Game1._grassPatches
+            // - Combat has no visibility into the Objects namespace's real grass-object instances)
+            // is passed through to GetAbilitiesFor since Consume Grass (the Aetherfluff Beetle's
+            // own ability) is only ever actually grantable while true - see AbilityCatalog.ConsumeGrass.
+            bool hasAffordableAbility = AbilityCatalog.GetAbilitiesFor(unit, isStandingOnGrass)
                 .Any(ability => unit.GetEffectiveAPCost(ability, null) <= unit.CurrentAP && ability.MPCost <= unit.CurrentMP);
             if (hasAffordableAbility)
                 options.Add(new TurnMenuOption { Id = "Abilities", Label = "Abilities" });
