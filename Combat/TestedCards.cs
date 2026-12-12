@@ -41,6 +41,8 @@ namespace SagesOfOzvaram.Combat
             "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
             "Track",
             "Vital Shot",
+            "Mana Shield",
+            "Blink",
         };
     }
 }

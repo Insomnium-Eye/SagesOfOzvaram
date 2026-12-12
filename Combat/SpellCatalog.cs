@@ -140,14 +140,16 @@ namespace SagesOfOzvaram.Combat
                 targetsAllies: true, isBlink: true),
             "imgs/Cards/Spells/Blink_CardArt");
 
-        public static readonly SpellCard Flames = new SpellCard(
-            "Flames",
-            "Spews flames in an arc, dealing moderate magic damage to every adjacent enemy, with a small chance to set them Burning.",
+        public static readonly SpellCard FlameBurst = new SpellCard(
+            "Flame Burst",
+            "Erupts in a 3-tile ring of fire around the caster, dealing low magic damage to every enemy caught in "
+                + "it with a 70% chance to set them Burning.",
             HeroClass.Sorcerer,
-            new Move("Flames", "A gout of fire sweeps across everything nearby.",
-                apCost: 1, mpCost: 4, range: 1, baseAccuracy: 0.85f, baseDamage: 6,
-                intelligenceDivisor: 3f, damageType: DamageType.Magical,
-                hitsAllAdjacent: true, inflictsStatusEffect: "Burning", statusEffectChance: 0.20f),
+            new Move("Flame Burst", "A bloom of fire blasts outward from the caster in every direction.",
+                apCost: 1, mpCost: 4, range: 0, baseAccuracy: 0.85f, baseDamage: 3,
+                intelligenceDivisor: 4f, damageType: DamageType.Magical,
+                hitsRadiusAroundSelf: 3, inflictsStatusEffect: "Burning", statusEffectChance: 0.70f,
+                statusDurationTurns: 3),
             "imgs/Cards/Spells/Flames_CardArt");
 
         public static readonly SpellCard IceSpike = new SpellCard(
@@ -188,7 +190,7 @@ namespace SagesOfOzvaram.Combat
             new Move("Fireball", "Fire given form and hurled with intent.",
                 apCost: 1, mpCost: 6, range: 5, baseAccuracy: 0.80f, baseDamage: 12,
                 intelligenceDivisor: 2f, damageType: DamageType.Magical,
-                inflictsStatusEffect: "Burning", statusEffectChance: 0.25f,
+                inflictsStatusEffect: "Burning", statusEffectChance: 0.25f, statusDurationTurns: 3,
                 animationType: AttackAnimationType.Shooting),
             "imgs/Cards/Spells/Fireball_CardArt");
 
@@ -745,7 +747,7 @@ namespace SagesOfOzvaram.Combat
             ArcaneBolt,
             Meditate, ForcedSleep, ConjurePotions, BandageWound, SecondWind,
             Brace, RallyCry, SteadyHands,
-            ManaShield, Blink, Flames, IceSpike, ChainLightning, EnchantWeapon,
+            ManaShield, Blink, FlameBurst, IceSpike, ChainLightning, EnchantWeapon,
             Fireball, FrostNova, ArcaneShield, Curse, TeleportStrike, ManaBurn, MagicMissile, ArcaneOrb,
             TezsMercy, ClearMind, MinorCleanse, RadiantBolt, BlessingOfLight, HallowedWard, TezsVigil,
             DawnfireSmite, MercyReach, Purify, Consecration, GuardianStep, DivineRebuke, HaloOfTez,

@@ -431,6 +431,21 @@ namespace SagesOfOzvaram
         /// <summary>Every armed Trap currently on the battlefield - see Objects.Trap for why this is its own list rather than living in _units.</summary>
         private List<Trap> _placedTraps = new List<Trap>();
 
+        /// <summary>Every currently-burning grass tile (Burning's own wildfire-spread mechanic, on request) - see Objects.FlameTile/Game1.TickFireAndFlames for why this is its own list rather than living in _units, same reasoning Trap already established.</summary>
+        private List<FlameTile> _flameTiles = new List<FlameTile>();
+
+        /// <summary>Which TurnSystem.CurrentTurn TickFireAndFlames last actually ran its once-per-round tick for - guards against re-ticking every individual unit's own turn-start (TurnSystem.UnitTurnStarted fires once per unit, several times per round), since fire/wildfire spread reads as a once-per-ROUND cadence, not once per unit's own turn the way Poisoned's end-of-own-turn tick does.</summary>
+        private int _lastFireTickTurn = -1;
+
+        private readonly Random _fireRandom = new Random();
+
+        private const int BurningDamagePerTick = 4;
+        private const int BurningDefaultDurationTurns = 3;
+        private const float BurningSpreadChance = 0.40f;
+        private const int FlameTileDamage = 4;
+        private const int FlameTileDurationTurns = 3;
+        private const float FlameTileAdjacentIgniteChance = 0.40f;
+
         /// <summary>Cached placeholder sprite for every Trap (loaded once in LoadContent) - reuses the same generic Pawn placeholder several summons without unique art already use, just drawn smaller and tinted (see Draw's trap-rendering pass) rather than loaded per-instance.</summary>
         private Texture2D _trapSpriteTexture;
 
@@ -777,10 +792,12 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnStarted += LogUnitTurnDivider;
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
+            _turnSystem.UnitTurnStarted += TickFireAndFlames;
             _turnSystem.UnitTurnStarted += ResetCombatMessageCount;
             LogUnitTurnDivider(_turnSystem.CurrentUnit); // the constructor already starts the first unit's turn before this subscription could catch it
             LogUnitAggro(_turnSystem.CurrentUnit);
             ApplyManaAuras(_turnSystem.CurrentUnit);
+            _lastFireTickTurn = -1;
             ResetCombatMessageCount(_turnSystem.CurrentUnit);
             _renderer.CameraPosition = _hexGrid.HexToWorld(3, 3);
 
@@ -803,6 +820,7 @@ namespace SagesOfOzvaram
             _abilitiesMenuActive = false;
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
+            _flameTiles.Clear();
             _droppedItems.Clear();
             _summonPlacementModeActive = false;
             _portalPlacementModeActive = false;
@@ -875,10 +893,12 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += CheckWildAnimalSpawn;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
+            _turnSystem.UnitTurnStarted += TickFireAndFlames;
             _turnSystem.UnitTurnStarted += ResetCombatMessageCount;
             LogUnitTurnDivider(_turnSystem.CurrentUnit); // the constructor already starts the first unit's turn before this subscription could catch it
             LogUnitAggro(_turnSystem.CurrentUnit);
             ApplyManaAuras(_turnSystem.CurrentUnit);
+            _lastFireTickTurn = -1;
             ResetCombatMessageCount(_turnSystem.CurrentUnit);
             _lastWildSpawnCheckTurn = 0;
             _renderer.CameraPosition = _hexGrid.HexToWorld(10, 7);
@@ -904,6 +924,7 @@ namespace SagesOfOzvaram
             _abilitiesMenuActive = false;
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
+            _flameTiles.Clear();
             _droppedItems.Clear();
             _summonPlacementModeActive = false;
             _portalPlacementModeActive = false;
@@ -975,6 +996,7 @@ namespace SagesOfOzvaram
             _abilitiesMenuActive = false;
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
+            _flameTiles.Clear();
             _droppedItems.Clear();
             _summonPlacementModeActive = false;
             _portalPlacementModeActive = false;
@@ -3603,7 +3625,7 @@ namespace SagesOfOzvaram
             var targetHex = _hexGrid.WorldToHex(target.Position);
             var (move, sourceWeapon) = candidates[0];
 
-            BaseUnit primaryTarget = move.HitsAllAdjacent || move.HitsCone ? null : target;
+            BaseUnit primaryTarget = move.HitsAllAdjacent || move.HitsCone || move.HitsRadiusAroundSelf > 0 ? null : target;
             HexDirection? aimDirection = move.HitsCone
                 ? _hexGrid.GetDirectionTo(aiHex.col, aiHex.row, targetHex.col, targetHex.row)
                 : null;
@@ -4421,6 +4443,138 @@ namespace SagesOfOzvaram
         }
 
         /// <summary>
+        /// Burning/wildfire tick, subscribed to TurnSystem.UnitTurnStarted right alongside
+        /// ApplyManaAuras - but, unlike every effect that fires once per UNIT's own turn
+        /// (Poisoned, mana auras), this one only actually runs once per full ROUND (guarded by
+        /// _lastFireTickTurn), since "spreads every turn" was asked about fire as a whole
+        /// (burning units AND burning tiles together), not about any one unit's own turn
+        /// boundary specifically - a judgment call made for this feature alone, not a retrofit
+        /// of how every other timed effect in the game already ticks.
+        ///
+        /// Three things happen, in order, every time this actually fires: (1) every living
+        /// Burning unit takes BurningDamagePerTick flat true damage and has a BurningSpreadChance
+        /// chance to spread a fresh Burning onto one random living adjacent unit of ANY team that
+        /// doesn't already have it ("a chance to 'spread' to adjacent units, regardless of
+        /// faction or affiliation"); (2) every Burning unit also ignites the grass tile it's
+        /// standing on AND every grass tile adjacent to it ("When a GRASS tile has a burning
+        /// unit on it, or is adjacent to it, cause it to burn as well, spawning a 'Flame'" -
+        /// TryIgniteTile); (3) every already-burning FlameTile deals the same flat damage to
+        /// whoever's standing directly on it (always igniting them too, no chance roll - "Units
+        /// directly on top of a burning tile are also set on fire"), rolls
+        /// FlameTileAdjacentIgniteChance separately for each living unit merely ADJACENT to it
+        /// ("adjacent ones only have a chance... to burn"), and also tries to ignite every
+        /// adjacent grass tile too - the true wildfire chain ("lets make it so that the fire
+        /// keeps spreading"), which naturally terminates once it runs out of nearby grass to
+        /// burn (TryIgniteTile refuses a tile whose grass is already gone, whether never-grass
+        /// or already-consumed by an earlier ignition) rather than needing its own separate
+        /// stop condition. A FlameTile burns itself out (removed from _flameTiles) after
+        /// FlameTileDurationTurns rounds of its own, independent of how long any given victim's
+        /// own Burning status happens to last.
+        /// </summary>
+        private void TickFireAndFlames(BaseUnit unitWhoseTurnStarted)
+        {
+            if (_turnSystem == null || _turnSystem.CurrentTurn == _lastFireTickTurn)
+                return;
+            _lastFireTickTurn = _turnSystem.CurrentTurn;
+
+            foreach (var burningUnit in _units.Where(u => u.IsAlive && u.HasStatusEffect("Burning")).ToList())
+            {
+                burningUnit.ApplyTrueDamage(BurningDamagePerTick);
+                ShowCombatMessage($"{burningUnit.Name} burns for {BurningDamagePerTick} damage!");
+
+                var source = burningUnit.StatusEffects.FirstOrDefault(e => e.Name == "Burning")?.Source;
+                if (source != null)
+                    burningUnit.AddAggro(source, 1);
+
+                var hex = _hexGrid.WorldToHex(burningUnit.Position);
+                TryIgniteTile(hex.col, hex.row);
+                foreach (var neighborHex in _hexGrid.GetNeighbors(hex.col, hex.row))
+                    TryIgniteTile(neighborHex.col, neighborHex.row);
+
+                if (!burningUnit.IsAlive)
+                    continue; // the tick above may have just killed it - nothing left to spread from
+
+                if (_fireRandom.NextDouble() < BurningSpreadChance)
+                {
+                    var spreadCandidates = _units.Where(u => u != burningUnit && u.IsAlive && !u.HasStatusEffect("Burning")
+                            && _hexGrid.GetDistance(hex.col, hex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) == 1)
+                        .ToList();
+                    if (spreadCandidates.Count > 0)
+                    {
+                        var spreadTarget = spreadCandidates[_fireRandom.Next(spreadCandidates.Count)];
+                        IgniteUnit(spreadTarget, burningUnit);
+                        ShowCombatMessage($"The fire spreads to {spreadTarget.Name}!");
+                    }
+                }
+            }
+
+            foreach (var flame in _flameTiles.ToList())
+            {
+                var onTile = _units.FirstOrDefault(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == flame.Tile);
+                if (onTile != null)
+                {
+                    onTile.TakeDamage(FlameTileDamage, DamageType.Fire);
+                    SpawnDamageNumber(onTile, FlameTileDamage);
+                    ShowCombatMessage($"{onTile.Name} is scorched by the flames for {FlameTileDamage} damage!");
+                    if (onTile.IsAlive)
+                        IgniteUnit(onTile, null);
+                }
+
+                foreach (var neighborHex in _hexGrid.GetNeighbors(flame.Tile.col, flame.Tile.row))
+                {
+                    var adjacentUnit = _units.FirstOrDefault(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == neighborHex);
+                    if (adjacentUnit != null && !adjacentUnit.HasStatusEffect("Burning") && _fireRandom.NextDouble() < FlameTileAdjacentIgniteChance)
+                        IgniteUnit(adjacentUnit, null);
+
+                    TryIgniteTile(neighborHex.col, neighborHex.row);
+                }
+
+                flame.TurnsRemaining--;
+            }
+            _flameTiles.RemoveAll(f => f.TurnsRemaining <= 0);
+        }
+
+        /// <summary>Applies (or refreshes, taking the longer duration - same rule every other duration-based affliction uses) a plain Burning StatusEffect with no real "attacker" behind it, e.g. a FlameTile's own ignition or Burning's unit-to-unit spread - `source` is credited for aggro same as a real attacker (null for a FlameTile, which has no single stable owner once a wildfire's spread several tiles deep).</summary>
+        private void IgniteUnit(BaseUnit unit, BaseUnit source)
+        {
+            int turns = Math.Max(unit.GetStatusEffectTurnsRemaining("Burning"), BurningDefaultDurationTurns);
+            unit.ApplyStatusEffect(new StatusEffect
+            {
+                Name = "Burning",
+                Type = StatusEffectType.Affliction,
+                TurnsRemaining = turns,
+                Source = source,
+            });
+        }
+
+        /// <summary>
+        /// Tries to ignite the grass object (Maps.Tile.HasGrassObject) at (col, row) into a new
+        /// FlameTile - on request, fire only spreads to GRASS tiles for now. No-ops silently if
+        /// out of bounds, the tile has no grass object right now (never was grass, or its grass
+        /// is already Consumed - either from an earlier ignition or an Aetherfluff Beetle eating
+        /// it), or a FlameTile is already burning there. Marks the tile's own GrassConsumed
+        /// true immediately, same flag/meaning ExecuteConsume already uses - this is also what
+        /// makes the wildfire chain (TickFireAndFlames) naturally run out of fuel instead of
+        /// spreading forever: once every reachable grass tile has burned once, there's nothing
+        /// left for TryIgniteTile to catch.
+        /// </summary>
+        private void TryIgniteTile(int col, int row)
+        {
+            if (!_hexGrid.IsInBounds(col, row))
+                return;
+
+            var tile = _map.GetTile(col, row);
+            if (tile == null || !tile.HasGrassObject)
+                return;
+
+            if (_flameTiles.Any(f => f.Tile == (col, row)))
+                return;
+
+            tile.GrassConsumed = true;
+            _flameTiles.Add(new FlameTile { Tile = (col, row), TurnsRemaining = FlameTileDurationTurns });
+        }
+
+        /// <summary>
         /// Prints a separator line, then a "{UnitName} - Turn {N}" header, to BOTH the in-game
         /// dev console (`~`) and the terminal log (GameLogger) every time a unit's turn actually
         /// starts (TurnSystem.UnitTurnStarted, subscribed right alongside LogUnitAggro and fired
@@ -4458,31 +4612,18 @@ namespace SagesOfOzvaram
         /// <summary>
         /// Whether a SpellCard's effect can actually be cast right now through the same
         /// AttackResolver pipeline weapon attacks use - true for anything that deals real damage
-        /// to a chosen target (or every adjacent enemy). Trap spells are excluded on purpose
-        /// despite having a damage formula: Place Trap/Explosive Trap are meant to place
-        /// something that triggers later, and resolving them as an immediate hit on a clicked
-        /// target would misrepresent what the card actually does - they need a real
-        /// placement/trigger system first. A self/ally utility spell - a stat buff (Brace, Rally
-        /// Cry, Steady Hands) and/or a next-turn AP grant (Second Wind) - casts through a
-        /// separate path instead (see SpellIsSelfUtility/CastSelfUtilitySpell); everything else
-        /// (heals, taming, summoning via spell, ...) has no execution path yet at all; see
-        /// TryCastSelectedCard.
-
-        /// </summary>
-        /// <summary>
-        /// Bug fix, reported directly ("'hunters mark cant be cast yet' message"): this only ever
-        /// recognized a damage-dealing attack (`BaseDamage > 0`) - but Hunter's Mark deals no
-        /// direct damage at all, it's a pure debuff (accuracy roll, single enemy target at range,
-        /// inflicts "Marked" on a hit) that still needs the exact same targeting/hit-roll pipeline
-        /// a real attack uses, just with nothing in `AttackResolver.ResolveAgainst`'s own damage
-        /// step actually landing. Widened to also recognize that shape: no base damage, but a real
-        /// ranged single-target debuff (`Range > 0`, not a self/ally spell, carries an
-        /// `InflictsStatusEffect`) - same fix incidentally unblocks Curse/Taunt/Disarm too, which
-        /// shared the identical gap (all `Range > 0`, `BaseDamage == 0`, enemy-targeted). Still
-        /// excludes a `Range == 0` self-only spell like Camouflage (its own `InflictsStatusEffect`
-        /// is "Weak Invisibility," but it must stay on the `CastSelfUtility` path, not this one) -
-        /// every current self/ally-buff spell is `Range == 0`, so this stays a safe, precise split
-        /// rather than a blanket "has InflictsStatusEffect" check that would wrongly catch those too.
+        /// to a chosen target (or every adjacent enemy, or a radius around the caster itself -
+        /// e.g. Flame Burst), OR a real ranged single-target debuff with no direct damage at all
+        /// (`Range > 0`, not a self/ally spell, carries an `InflictsStatusEffect` - e.g. Hunter's
+        /// Mark, whose own "cast as attack" fix this widening was for; same shape incidentally
+        /// unblocks Curse/Taunt/Disarm too). Trap spells are excluded on purpose despite having a
+        /// damage formula: Place Trap/Explosive Trap are meant to place something that triggers
+        /// later, and resolving them as an immediate hit on a clicked target would misrepresent
+        /// what the card actually does - they need a real placement/trigger system first. A
+        /// self/ally utility spell - a stat buff (Brace, Rally Cry, Steady Hands) and/or a
+        /// next-turn AP grant (Second Wind) - casts through a separate path instead (see
+        /// SpellIsSelfUtility/CastSelfUtilitySpell); everything else (heals, taming, summoning via
+        /// spell, ...) has no execution path yet at all; see TryCastSelectedCard.
         /// </summary>
         private static bool SpellCastsAsAttack(SpellCard card)
         {
@@ -4556,7 +4697,7 @@ namespace SagesOfOzvaram
             // equipped weapon's AttackPower to read anything at all.
             Weapon effectiveWeapon = move.WeaponDamagePercent > 0f ? _playerUnit.EquippedWeapon : null;
 
-            if (!move.HitsAllAdjacent)
+            if (!move.HitsAllAdjacent && move.HitsRadiusAroundSelf <= 0)
             {
                 var validTargets = GetValidAttackTargets(move, effectiveWeapon);
                 if (validTargets.Count == 0)
@@ -4572,7 +4713,7 @@ namespace SagesOfOzvaram
             _pendingSpellCard = card;
             _cardMenuActive = false;
 
-            if (move.HitsAllAdjacent)
+            if (move.HitsAllAdjacent || move.HitsRadiusAroundSelf > 0)
             {
                 ExecutePendingAttack(null);
             }
@@ -6772,6 +6913,13 @@ namespace SagesOfOzvaram
                 ? GetSilhouetteTilesForTeam(GetTeamRoot(_playerUnit))
                 : null;
 
+            // Fire isn't a team secret the way a placed Trap is - visible to everyone, same as
+            // the terrain and grass tufts it's drawn alongside (still subject to the Fog of War
+            // tint right below, same as anything else drawn this early).
+            HashSet<(int col, int row)> burningTiles = _flameTiles.Count > 0
+                ? _flameTiles.Select(f => f.Tile).ToHashSet()
+                : null;
+
             // Draw all hex tiles with colors
             for (int col = 0; col < _hexGrid.Width; col++)
             {
@@ -6788,6 +6936,13 @@ namespace SagesOfOzvaram
                     // Portal/Trap already get, since no grass sprite asset exists.
                     if (tile != null && tile.HasGrassObject)
                         DrawGrassTuft(worldPos, col, row);
+
+                    // A burning grass tile (Objects.FlameTile, Burning's own wildfire-spread
+                    // mechanic) - its own grass object is already gone (TryIgniteTile marks it
+                    // GrassConsumed the instant it ignites), so this draws instead of the tuft,
+                    // never alongside it.
+                    if (burningTiles != null && burningTiles.Contains((col, row)))
+                        DrawFlameTile(worldPos);
                 }
             }
 
@@ -8015,12 +8170,19 @@ namespace SagesOfOzvaram
         /// "Knocked Down" is handled HERE instead (by name) since its real -75% accuracy penalty
         /// is a flat multiplier baked directly into Move.GetHitChance, not a StatusEffect field at
         /// all - this is purely a readable mirror of that, not a second source of truth for it.
+        /// "Burning" is handled the exact same way, for the exact same reason: its real damage/
+        /// spread/wildfire-ignition behavior all lives in Game1.TickFireAndFlames, keyed off the
+        /// unit's Name == "Burning" rather than any StatusEffect field, since a flat per-tick
+        /// damage number and grid-aware spread don't fit the generic %maxHP-tick/stat-bonus shape
+        /// every other field here mirrors.
         /// </summary>
         private List<string> GetStatusEffectDescriptorParts(BaseUnit unit, StatusEffect effect)
         {
             var parts = new List<string>();
             if (effect.Name == "Knocked Down")
                 parts.Add("-75% ACC");
+            if (effect.Name == "Burning")
+                parts.Add($"-{BurningDamagePerTick} dmg/turn, may spread");
 
             if (effect.StrengthBonus != 0) parts.Add($"{SignedNumber(effect.StrengthBonus)} STR");
             if (effect.AccuracyBonus != 0) parts.Add($"{SignedNumber(effect.AccuracyBonus)} ACC");
@@ -8073,6 +8235,31 @@ namespace SagesOfOzvaram
                 Vector2 tip = basePoint + new Vector2((float)Math.Sin(angle) * size * 0.3f, -(float)Math.Cos(angle) * size * 0.3f);
                 DrawLineSimple(basePoint, tip, bladeColor, 2.5f);
             }
+        }
+
+        /// <summary>
+        /// Placeholder flame sprite for a burning grass tile (Objects.FlameTile) - same "no real
+        /// art yet" procedural treatment DrawGrassTuft already gets, just 3 overlapping tapered
+        /// triangles (DrawFilledTriangle) in a red/orange/yellow gradient standing in for a real
+        /// fire sprite. Drawn in place of (never alongside) the tile's own grass tuft, since
+        /// TryIgniteTile already marks the tile's grass Consumed the instant it catches fire.
+        /// </summary>
+        private void DrawFlameTile(Vector2 center)
+        {
+            float size = _hexGrid.TileSize;
+
+            void Flame(float dx, float widthScale, float heightScale, Color color)
+            {
+                Vector2 baseCenter = center + new Vector2(dx * size, 0.18f * size);
+                Vector2 left = baseCenter + new Vector2(-0.14f * size * widthScale, 0f);
+                Vector2 right = baseCenter + new Vector2(0.14f * size * widthScale, 0f);
+                Vector2 tip = baseCenter - new Vector2(0f, 0.4f * size * heightScale);
+                DrawFilledTriangle(left, right, tip, color);
+            }
+
+            Flame(-0.12f, 0.8f, 0.8f, new Color(200, 40, 20));
+            Flame(0.12f, 0.8f, 0.9f, new Color(220, 70, 20));
+            Flame(0f, 0.6f, 1f, new Color(255, 170, 40));
         }
 
         private Color GetTileColor(string tileType)

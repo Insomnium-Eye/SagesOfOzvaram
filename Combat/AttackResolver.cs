@@ -48,7 +48,9 @@ namespace SagesOfOzvaram.Combat
         /// Resolve `move` (sourced from `sourceWeapon`, null for a racial move) used by
         /// `attacker`. For a single-target move, `primaryTarget` is who it hits; for a
         /// HitsAllAdjacent move (e.g. Sword Spin), primaryTarget is ignored and every living
-        /// unit adjacent to the attacker is hit instead; for a HitsCone move (e.g. Frost Blast),
+        /// unit adjacent to the attacker is hit instead; for a HitsRadiusAroundSelf move (e.g.
+        /// Flame Burst), primaryTarget is likewise ignored and every living unit within that
+        /// radius of the attacker's own position is hit instead; for a HitsCone move (e.g. Frost Blast),
         /// both primaryTarget and aimDirection matter differently - aimDirection is required and
         /// every living unit in that 60-degree cone out to Range is hit (see HexGrid.GetHexesInCone);
         /// for a HitsLine move (e.g. Piercing Shot), primaryTarget is still a normal single-target
@@ -82,6 +84,8 @@ namespace SagesOfOzvaram.Combat
                 targets = GetConeTargets(attacker, move, sourceWeapon, aimDirection.Value, grid, unitsSnapshot);
             else if (move.HitsAllAdjacent)
                 targets = GetAdjacentTargets(attacker, grid, unitsSnapshot);
+            else if (move.HitsRadiusAroundSelf > 0)
+                targets = GetRadiusAroundSelfTargets(attacker, move, grid, unitsSnapshot);
             else if (move.IsMultiShot)
                 targets = GetMultiShotTargets(attacker, primaryTarget, move, grid, unitsSnapshot);
             else if (move.HitsLine)
@@ -127,6 +131,22 @@ namespace SagesOfOzvaram.Combat
             var attackerHex = grid.WorldToHex(attacker.Position);
             var adjacentHexes = grid.GetNeighbors(attackerHex.col, attackerHex.row).ToHashSet();
             return allUnits.Where(u => u != attacker && u.IsAlive && adjacentHexes.Contains(grid.WorldToHex(u.Position))).ToList();
+        }
+
+        /// <summary>
+        /// Flame Burst's own target list (on request): no separate target pick at all, same
+        /// "just confirm and resolve" shape GetAdjacentTargets already uses - every living unit
+        /// (any team, same "no filter" rule HitsAllAdjacent/HitsCone already use) within
+        /// Move.HitsRadiusAroundSelf hexes of the ATTACKER's OWN position, attacker excluded.
+        /// Distinct from GetRadiusTargets, which is centered on a separately-picked target
+        /// (e.g. Arrow Rain) rather than the caster.
+        /// </summary>
+        private static List<BaseUnit> GetRadiusAroundSelfTargets(BaseUnit attacker, Move move, HexGrid grid, IList<BaseUnit> allUnits)
+        {
+            var attackerHex = grid.WorldToHex(attacker.Position);
+            return allUnits.Where(u => u != attacker && u.IsAlive
+                    && grid.GetDistance(attackerHex.col, attackerHex.row, grid.WorldToHex(u.Position).col, grid.WorldToHex(u.Position).row) <= move.HitsRadiusAroundSelf)
+                .ToList();
         }
 
         /// <summary>
@@ -407,6 +427,31 @@ namespace SagesOfOzvaram.Combat
                         TurnTrigger = StatusEffectTurnTrigger.AffectedUnitsTurn,
                         TurnsRemaining = poisonTurns,
                         DamagePercentMaxHPPerTick = 0.05f,
+                        Source = attacker,
+                    });
+                    break;
+                case "Burning":
+                    // On request: "Burning is a DOT, it deals a FIXED amount of damage each
+                    // turn. Additionally, it has a chance to 'spread' to adjacent units...
+                    // [and] certain tiles... grass tiles... spawning a 'Flame' [tile]." The
+                    // actual per-round damage/spread/wildfire-ignition logic all lives in
+                    // Game1.TickFireAndFlames instead of the usual generic TurnSystem dispatch
+                    // (unlike Poisoned's DamagePercentMaxHPPerTick) - Burning's own damage is a
+                    // flat number, not %maxHP, and its spread/ignition both need live HexGrid/Map
+                    // access TurnSystem doesn't have, so this just marks the unit Burning; this
+                    // StatusEffect carries no numeric fields of its own (see
+                    // Game1.GetStatusEffectDescriptorParts' own name-based special case for it,
+                    // same treatment "Knocked Down" already gets, since the same "no stat
+                    // effect" display bug Marked/Poisoned/Vital Shot each hit before their own
+                    // field existed would otherwise hit this too). Take the longer of this and
+                    // any Burning already active, same refresh rule every other duration-based
+                    // affliction here already follows.
+                    int burningTurns = Math.Max(target.GetStatusEffectTurnsRemaining("Burning"), move.StatusDurationTurns);
+                    target.ApplyStatusEffect(new StatusEffect
+                    {
+                        Name = "Burning",
+                        Type = StatusEffectType.Affliction,
+                        TurnsRemaining = burningTurns,
                         Source = attacker,
                     });
                     break;
