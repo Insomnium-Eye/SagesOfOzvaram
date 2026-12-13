@@ -20,7 +20,8 @@ namespace SagesOfOzvaram.Combat
         Electric, // elemental - a Vectium racial vulnerability
         Poison,   // elemental - a Human racial vulnerability
         Frost,    // elemental - a Lethios racial vulnerability
-        Fire,     // elemental - a Roachlin racial vulnerability (+50%, see RaceCatalog)
+        Fire,     // elemental - a Roachlin racial vulnerability (+50%, see RaceCatalog); -30% vs a Wet target
+        Water,    // elemental - no move deals it yet; reserved for future water spells (Burning counterplay)
     }
 
     public static class DamageTypeExtensions

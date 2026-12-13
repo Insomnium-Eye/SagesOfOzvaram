@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using SagesOfOzvaram.Units;
 
 namespace SagesOfOzvaram.Combat
@@ -53,17 +54,28 @@ namespace SagesOfOzvaram.Combat
         /// A future pass can add further Race- or unit-specific grants here too without changing
         /// how any of this is consumed elsewhere.
         /// </summary>
-        public static List<Move> GetAbilitiesFor(BaseUnit unit, bool standingOnGrass = false)
+        public static List<Move> GetAbilitiesFor(BaseUnit unit, bool standingOnGrass = false) =>
+            GetAbilitiesWithSourceFor(unit, standingOnGrass).Select(entry => entry.Ability).ToList();
+
+        /// <summary>Same as GetAbilitiesFor, paired with what grants each one (shown in the unit inspect panel).</summary>
+        public static List<(Move Ability, AbilitySource Source)> GetAbilitiesWithSourceFor(BaseUnit unit, bool standingOnGrass = false)
         {
-            var abilities = new List<Move>();
+            var abilities = new List<(Move, AbilitySource)>();
 
             if (unit.Rank == UnitRank.Elite || unit.Rank == UnitRank.Hero)
-                abilities.Add(SummonPortal);
+                abilities.Add((SummonPortal, AbilitySource.Rank));
 
             if (unit.Race == Race.AetherfluffBeetle && standingOnGrass)
-                abilities.Add(ConsumeGrass);
+                abilities.Add((ConsumeGrass, AbilitySource.Race));
 
             return abilities;
         }
+    }
+
+    /// <summary>What grants an ability: the unit's Race or its Rank.</summary>
+    public enum AbilitySource
+    {
+        Race,
+        Rank,
     }
 }

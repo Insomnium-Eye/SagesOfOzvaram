@@ -157,9 +157,26 @@ namespace SagesOfOzvaram.Units
         /// <summary>Apply (or refresh) a status effect - an existing one with the same Name is replaced outright, never stacked as a second copy.</summary>
         public void ApplyStatusEffect(StatusEffect effect)
         {
-            StatusEffects.RemoveAll(e => e.Name == effect.Name);
+            // Something active (e.g. Wet) forbids this family outright (e.g. Burning).
+            if (IsFamilyBlocked(effect.EffectiveFamily))
+                return;
+
+            if (effect.RemovesFamiliesOnApply != null)
+                StatusEffects.RemoveAll(e => effect.RemovesFamiliesOnApply.Contains(e.EffectiveFamily));
+
+            StatusEffects.RemoveAll(e => e.Name == effect.Name || e.EffectiveFamily == effect.EffectiveFamily);
             StatusEffects.Add(effect);
         }
+
+        /// <summary>True if an active effect's BlocksFamilies includes `family` (e.g. Wet blocks "Burning") - ApplyStatusEffect refuses such an effect.</summary>
+        public bool IsFamilyBlocked(string family) =>
+            StatusEffects.Any(e => e.BlocksFamilies != null && e.BlocksFamilies.Contains(family));
+
+        /// <summary>The active effect (if any) of the given family, whatever tier it's currently at (e.g. "Burning" finds "Weak Burning" or "Major Burning") - see StatusEffect.Family.</summary>
+        public StatusEffect GetStatusEffectByFamily(string family) => StatusEffects.FirstOrDefault(e => e.EffectiveFamily == family);
+
+        /// <summary>True if this unit has Burning at any tier.</summary>
+        public bool IsBurning => GetStatusEffectByFamily(StatusEffect.BurningFamily) != null;
 
         public bool HasStatusEffect(string name) => StatusEffects.Any(e => e.Name == name);
         public void RemoveStatusEffect(string name) => StatusEffects.RemoveAll(e => e.Name == name);
@@ -268,7 +285,9 @@ namespace SagesOfOzvaram.Units
                 // "End Turn" choice (see ConsumeRestrictingEffectTurn) - ticking it here, before
                 // the affected unit even gets to act, would let e.g. a 1-turn Stun expire before
                 // its restricted menu ever had a chance to show.
-                if (!effect.RestrictsActions && effect.TurnsRemaining > 0)
+                // CountsDownOnTick effects (Burning) count down at the end of the unit's turn in
+                // TurnSystem.DispatchTimedEffects instead, alongside their damage tick.
+                if (!effect.RestrictsActions && !effect.CountsDownOnTick && effect.TurnsRemaining > 0)
                     effect.TurnsRemaining--;
             }
 
@@ -336,7 +355,18 @@ namespace SagesOfOzvaram.Units
         public int Evasion { get; set; } = 10;
 
         /// <summary>Evasion including this unit's racial bonus, if its Race grants one (e.g. Vectium +5) - Move.GetHitChance reads this, not raw Evasion. Overridden to exactly 0 while any active StatusEffect has ZeroesEvasion set (e.g. Weak Root) - an absolute override, not a bonus stacked on top, so a racial bonus can't partially offset it.</summary>
-        public int EffectiveEvasion => StatusEffects.Any(e => e.ZeroesEvasion) ? 0 : Evasion + RaceCatalog.GetModifiers(Race).EvasionBonus;
+        public int EffectiveEvasion
+        {
+            get
+            {
+                if (StatusEffects.Any(e => e.ZeroesEvasion))
+                    return 0;
+                int total = Evasion + RaceCatalog.GetModifiers(Race).EvasionBonus;
+                // e.g. Muddy's -20% - strongest wins, same rule as AccuracyReductionPercent.
+                float reduction = StatusEffects.Count > 0 ? StatusEffects.Max(e => e.EvasionReductionPercent) : 0f;
+                return reduction > 0f ? (int)Math.Round(total * (1f - reduction)) : total;
+            }
+        }
 
         /// <summary>Magic damage stat - magical weapon moves (e.g. the Sorcerer's Arcane Missile) scale with this instead of Strength.</summary>
         public int Intelligence { get; set; } = 10;
@@ -950,6 +980,44 @@ namespace SagesOfOzvaram.Units
         public HashSet<WeaponType> WeaponSpecializations => ClassCatalog.GetWeaponSpecializations(Class);
 
         /// <summary>
+        /// Custom spell-card access, overriding the default. Leave null for the default: a hero
+        /// (Class != None) casts All cards of its own Class, anything else casts none. Set it to
+        /// give a unit specific cards (DeckAccess.Only) and/or several classes' decks.
+        /// </summary>
+        public List<DeckAccess> CustomDeckAccess { get; set; }
+
+        /// <summary>Every spell-card deck this unit can cast from - see CustomDeckAccess.</summary>
+        public IReadOnlyList<DeckAccess> Decks =>
+            CustomDeckAccess ?? (Class != HeroClass.None ? new List<DeckAccess> { DeckAccess.All(Class) } : new List<DeckAccess>());
+
+        /// <summary>True if this unit may cast `card` from any of its Decks.</summary>
+        public bool CanCastCard(SpellCard card) => Decks.Any(d => d.Allows(card));
+
+        /// <summary>
+        /// A "Spellcaster": casts spell cards from something other than exactly its own hero
+        /// class's full deck - specific cards only, other classes' cards, or several decks.
+        /// A plain Sorcerer hero is not one (its deck already says "Sorcerer").
+        /// </summary>
+        public bool IsSpellcaster =>
+            Decks.Count > 0 && !(Decks.Count == 1 && Decks[0].AllCards && Decks[0].Class == Class);
+
+        /// <summary>Extra Types beyond the automatic ones (e.g. "Beast", "Undead") - for future use.</summary>
+        public List<string> ExtraTypes { get; } = new List<string>();
+
+        /// <summary>Every Type this unit counts as: its Race, "Spellcaster" if IsSpellcaster, then ExtraTypes.</summary>
+        public List<string> Types
+        {
+            get
+            {
+                var types = new List<string> { Race.DisplayName() };
+                if (IsSpellcaster)
+                    types.Add("Spellcaster");
+                types.AddRange(ExtraTypes);
+                return types;
+            }
+        }
+
+        /// <summary>
         /// Every attack this unit can currently perform: every one of its race's innate moves
         /// (RaceAttacks.GetInnateMoves - a list now, not just one, for a summon with a real
         /// multi-move kit like the Dusk Roachlin), plus every attack (and, if specialized in
@@ -1104,6 +1172,25 @@ namespace SagesOfOzvaram.Units
             {
                 rawDamage *= 1f + vulnerabilityPercent;
                 breakdown.VulnerabilityPercent = vulnerabilityPercent;
+            }
+
+            // Status-based per-DamageType modifiers (e.g. Wet: Fire -30%, Electric +50%) - same
+            // "before mitigation" spot as the racial vulnerability above. Several multiply.
+            float statusTypeMultiplier = 1f;
+            var modifierSources = new List<string>();
+            foreach (var effect in StatusEffects)
+            {
+                if (effect.DamageTypeTakenModifiers != null && effect.DamageTypeTakenModifiers.TryGetValue(damageType, out float modifier))
+                {
+                    statusTypeMultiplier *= 1f + modifier;
+                    modifierSources.Add(effect.Name);
+                }
+            }
+            if (modifierSources.Count > 0)
+            {
+                rawDamage *= statusTypeMultiplier;
+                breakdown.StatusTypeModifierPercent = statusTypeMultiplier - 1f;
+                breakdown.StatusTypeModifierSource = string.Join("/", modifierSources);
             }
 
             float mitigation = breakdown.IsPhysical ? EffectiveDefense : EffectiveResistance;

@@ -15,7 +15,7 @@ using System.Linq;
 
 namespace SagesOfOzvaram
 {
-    public class Game1 : Game
+    public partial class Game1 : Game
     {
         private enum GameState
         {
@@ -449,13 +449,17 @@ namespace SagesOfOzvaram
         /// <summary>Which TurnSystem.CurrentTurn TickFireAndFlames last actually ran its once-per-round tick for - guards against re-ticking every individual unit's own turn-start (TurnSystem.UnitTurnStarted fires once per unit, several times per round), since fire/wildfire spread reads as a once-per-ROUND cadence, not once per unit's own turn the way Poisoned's end-of-own-turn tick does.</summary>
         private int _lastFireTickTurn = -1;
 
+        /// <summary>Random weather for the current combat map (see Combat.WeatherSystem) - built by EnterTestMode/EnterOriginalMode from the map's biome; null in Open World, which has no combat turns.</summary>
+        private WeatherSystem _weather;
+
+        /// <summary>Which TurnSystem.CurrentTurn TickWeather last rolled for - same once-per-ROUND guard as _lastFireTickTurn, since UnitTurnStarted fires once per unit.</summary>
+        private int _lastWeatherTickTurn = -1;
+
         private readonly Random _fireRandom = new Random();
 
         /// <summary>RNG for every non-fire MapObject roll (tree spawn density, hit/crit rolls for an attack resolved against a Tree) - kept separate from _fireRandom purely for readability, not because the two need independent seeding.</summary>
         private readonly Random _mapObjectRandom = new Random();
 
-        /// <summary>Weak Burning's own per-tick damage - "Weak" since severity is baked directly into the StatusEffect's own Name, same convention Weak Blind/Weak Root/Weak Invisibility already established (no numbers above this tier exist yet).</summary>
-        private const int WeakBurningDamagePerTick = 4;
         private const int WeakBurningDefaultDurationTurns = 3;
         private const float WeakBurningSpreadChance = 0.40f;
         private const int FlameTileDamage = 4;
@@ -651,6 +655,7 @@ namespace SagesOfOzvaram
             _console.OriginalModeCallback = EnterOriginalMode;
             _console.OpenWorldModeCallback = EnterOpenWorldMode;
             _console.SummonCallback = DevSummonCommand;
+            _console.WeatherCallback = DevWeatherCommand;
 
             // Actual typed characters for the console - KeyboardState (polled in
             // HandleConsoleInput) only reports WHICH keys are held, not what character a key
@@ -774,6 +779,9 @@ namespace SagesOfOzvaram
 
             _hexGrid = new HexGrid(6, 6, tileSize: 32f);
             _map = new Map(6, 6);
+            // A small dirt patch so Mud (rain on dirt - see WeatherSystem) is testable here.
+            foreach (var (dirtCol, dirtRow) in new[] { (0, 4), (0, 5), (1, 5) })
+                _map.GetTile(dirtCol, dirtRow).Type = "dirt";
             _console.SetMap(_map);
 
             _units.Clear();
@@ -815,12 +823,21 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnStarted += LogUnitTurnDivider;
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
+            _turnSystem.UnitTurnStarted += TickWeather;
+            _turnSystem.UnitTurnEnded += RainEndOfTurnSweep;
             _turnSystem.UnitTurnStarted += TickFireAndFlames;
+            _turnSystem.TimedEffectDamageDealt += ShowTimedEffectDamage;
+            _turnSystem.StatusEffectEscalated += ShowStatusEffectEscalated;
             _turnSystem.UnitTurnStarted += ResetCombatMessageCount;
             LogUnitTurnDivider(_turnSystem.CurrentUnit); // the constructor already starts the first unit's turn before this subscription could catch it
             LogUnitAggro(_turnSystem.CurrentUnit);
             ApplyManaAuras(_turnSystem.CurrentUnit);
             _lastFireTickTurn = -1;
+            _weather = WeatherSystem.ForBiome(_map.BiomeType);
+            // Debug map always starts with clear skies: Turn 1's weather roll is skipped (marked as
+            // already done), so the first random roll happens at the start of Turn 2. Use the
+            // dev console's "weather 01 all" to make it rain on demand.
+            _lastWeatherTickTurn = _turnSystem.CurrentTurn;
             ResetCombatMessageCount(_turnSystem.CurrentUnit);
             _renderer.CameraPosition = _hexGrid.HexToWorld(3, 3);
 
@@ -917,12 +934,19 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += CheckWildAnimalSpawn;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
+            _turnSystem.UnitTurnStarted += TickWeather;
+            _turnSystem.UnitTurnEnded += RainEndOfTurnSweep;
             _turnSystem.UnitTurnStarted += TickFireAndFlames;
+            _turnSystem.TimedEffectDamageDealt += ShowTimedEffectDamage;
+            _turnSystem.StatusEffectEscalated += ShowStatusEffectEscalated;
             _turnSystem.UnitTurnStarted += ResetCombatMessageCount;
             LogUnitTurnDivider(_turnSystem.CurrentUnit); // the constructor already starts the first unit's turn before this subscription could catch it
             LogUnitAggro(_turnSystem.CurrentUnit);
             ApplyManaAuras(_turnSystem.CurrentUnit);
             _lastFireTickTurn = -1;
+            _weather = WeatherSystem.ForBiome(_map.BiomeType);
+            _lastWeatherTickTurn = -1;
+            TickWeather(_turnSystem.CurrentUnit); // weather rolls on Turn 1 too - the constructor already started it before the subscription above could catch it
             ResetCombatMessageCount(_turnSystem.CurrentUnit);
             _lastWildSpawnCheckTurn = 0;
             _renderer.CameraPosition = _hexGrid.HexToWorld(10, 7);
@@ -982,6 +1006,7 @@ namespace SagesOfOzvaram
 
             _openWorldModeActive = true;
             _testModeActive = false;
+            _weather = null; // no combat turns in Open World, so no weather rolls either
             _openWorldChunkCache.Clear();
             _openWorldGenerator = new MapGenerator(Environment.TickCount);
             _openWorldCurrentChunk = (0, 0);
@@ -1508,6 +1533,9 @@ namespace SagesOfOzvaram
                 // (it IS the mana critter) and, practically, the only species-specific death
                 // drop that exists right now, so a direct type check is simplest rather than
                 // adding a generic "what does this species drop" field nothing else needs yet.
+                // Rain -> Wet, standing on Mud -> Muddy (see ApplyWeatherToUnits for why per-frame).
+                ApplyWeatherToUnits();
+
                 foreach (var deadBeast in _units.Where(u => !u.IsAlive && u.Factions.Contains(Faction.Wild)))
                 {
                     if (deadBeast is AetherfluffBeetle)
@@ -1665,6 +1693,11 @@ namespace SagesOfOzvaram
                             }
                         }
                     }
+                    else if (_tileMenuActive)
+                    {
+                        // Camera holds still while the Tile menu is open, so the option list
+                        // anchored next to the inspected tile stays put.
+                    }
                     else if (IsTargetingModeActive)
                     {
                         SnapCameraToCursor(mouseState);
@@ -1702,6 +1735,7 @@ namespace SagesOfOzvaram
                                 EnsurePlayerHandInitialized();
 
                                 _turnMenuActive = false;
+                                _tileMenuActive = false;
                                 _cardMenuActive = false;
                                 _itemsMenuActive = false;
                                 _itemDetailActive = false;
@@ -1839,6 +1873,16 @@ namespace SagesOfOzvaram
                             // E snaps the camera back and reopens the menu.
                             if (keyboardState.IsKeyDown(Keys.E) && !_previousKeyboardState.IsKeyDown(Keys.E))
                                 ResumeFromMapView();
+                            // Clicking a tile opens the Tile menu on it (see Game1.TileMenu.cs).
+                            else if (mouseState.LeftButton == ButtonState.Pressed && _previousMouseState.LeftButton == ButtonState.Released)
+                            {
+                                var viewMapViewport = new Vector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
+                                OpenTileMenu(_renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewMapViewport), fromViewMap: true);
+                            }
+                        }
+                        else if (_tileMenuActive)
+                        {
+                            HandleTileMenuInput(keyboardState, mouseState);
                         }
                         else if (_attackMenuActive)
                         {
@@ -1923,6 +1967,7 @@ namespace SagesOfOzvaram
                     {
                         _turnMenuActive = false;
                         _viewingMap = false;
+                        _tileMenuActive = false;
                         _attackMenuActive = false;
                         _targetingModeActive = false;
                         _coneAimingModeActive = false;
@@ -2586,13 +2631,30 @@ namespace SagesOfOzvaram
             Vector2 viewportSize = new Vector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
             Rectangle[] optionRects = GetTurnMenuOptionRects(viewportSize);
 
+            bool clicked = mouseState.LeftButton == ButtonState.Pressed && _previousMouseState.LeftButton == ButtonState.Released;
+            bool overOption = false;
             for (int i = 0; i < optionRects.Length; i++)
             {
                 if (optionRects[i].Contains(mouseState.X, mouseState.Y))
                 {
+                    overOption = true;
                     _turnMenuIndex = i;
-                    if (mouseState.LeftButton == ButtonState.Pressed && _previousMouseState.LeftButton == ButtonState.Released)
+                    if (clicked)
+                    {
                         ConfirmTurnMenuSelection();
+                        return;
+                    }
+                }
+            }
+
+            // Clicking the map anywhere off the menu opens the Tile menu on that tile (see Game1.TileMenu.cs).
+            if (clicked && !overOption)
+            {
+                var clickedHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
+                if (_hexGrid.IsInBounds(clickedHex.col, clickedHex.row))
+                {
+                    OpenTileMenu(clickedHex, fromViewMap: false);
+                    return;
                 }
             }
 
@@ -2723,10 +2785,13 @@ namespace SagesOfOzvaram
         /// player (ConfirmTurnMenuSelection) - AI doesn't use this yet, same documented scope cut
         /// as spell-card casting in RunHeroAI.
         /// </summary>
-        private void ExecutePickUp(BaseUnit unit)
+        private void ExecutePickUp(BaseUnit unit, DroppedItem specific = null)
         {
             var unitHex = _hexGrid.WorldToHex(unit.Position);
-            var pickup = _droppedItems
+            var pickup = specific != null
+                ? (_droppedItems.Contains(specific) && specific.Item is ConsumableItem sci && unit.CanCarryConsumable(sci)
+                   && unit.CurrentAP >= BaseUnit.PickUpAPCost ? specific : null)
+                : _droppedItems
                 .Where(d => d.Item is ConsumableItem ci && unit.CanCarryConsumable(ci))
                 .OrderBy(d => _hexGrid.GetDistance(unitHex.col, unitHex.row, _hexGrid.WorldToHex(d.Position).col, _hexGrid.WorldToHex(d.Position).row))
                 .FirstOrDefault(d => _hexGrid.GetDistance(unitHex.col, unitHex.row, _hexGrid.WorldToHex(d.Position).col, _hexGrid.WorldToHex(d.Position).row) <= 1);
@@ -3657,12 +3722,13 @@ namespace SagesOfOzvaram
             var targetHex = _hexGrid.WorldToHex(target.Position);
             var (move, sourceWeapon) = candidates[0];
 
-            BaseUnit primaryTarget = move.HitsAllAdjacent || move.HitsCone || move.HitsRadiusAroundSelf > 0 ? null : target;
+            BaseUnit primaryTarget = move.HitsCone || !move.RequiresTarget ? null : target;
             HexDirection? aimDirection = move.HitsCone
                 ? _hexGrid.GetDirectionTo(aiHex.col, aiHex.row, targetHex.col, targetHex.row)
                 : null;
 
             var outcomes = AttackResolver.Resolve(aiUnit, primaryTarget, move, sourceWeapon, _hexGrid, _map, _units, aimDirection);
+            ApplyMoveTileEffects(aiUnit, move);
             SpawnAttackAnimations(aiUnit, move, outcomes);
             ShowCombatMessage(BuildCombatLogMessage(aiUnit, move, outcomes), BuildDamageCalcLines(move, outcomes));
             return true;
@@ -3692,6 +3758,11 @@ namespace SagesOfOzvaram
                         return false;
                     if (entry.Move.RequiredAmmoType.HasValue && aiUnit.GetAmmo(entry.Move.RequiredAmmoType.Value) < 1)
                         return false;
+                    // A no-target move (e.g. Flame Burst, Sword Spin) has no meaningful Range of
+                    // its own - it's worth using when the target is inside the area it covers
+                    // around the caster instead.
+                    if (!entry.Move.RequiresTarget)
+                        return distanceTiles <= Math.Max(1, entry.Move.HitsRadiusAroundSelf);
                     return distanceTiles <= entry.Move.GetEffectiveRange(aiUnit, entry.SourceWeapon);
                 })
                 .OrderByDescending(entry => entry.Move.GetDamage(aiUnit, target, entry.SourceWeapon))
@@ -3898,24 +3969,24 @@ namespace SagesOfOzvaram
                 return;
             }
 
+            if (!move.RequiresTarget)
+            {
+                // No target to pick - fires immediately, whether or not anything is in range.
+                ExecutePendingAttack(null);
+                return;
+            }
+
             var validTargets = GetValidAttackTargets(move, sourceWeapon);
 
             // Trees (on request, "units must be able to attack trees") only ever come into play
-            // for a single-target weapon swing, same restriction HitsAllAdjacent/HitsRadiusAroundSelf
-            // moves already get here implicitly by never reaching this check.
-            var validTreeTargets = !move.HitsAllAdjacent ? GetValidTreeAttackTargets(move, sourceWeapon) : new List<Tree>();
+            // for a single-target weapon swing - no-target moves (!RequiresTarget) already
+            // returned above and never reach this check.
+            var validTreeTargets = GetValidTreeAttackTargets(move, sourceWeapon);
 
             if (validTargets.Count == 0 && validTreeTargets.Count == 0)
             {
                 ShowCombatMessage($"Nothing in range for {move.Name}.");
                 return; // nothing alive/standing in range to hit
-            }
-
-            if (move.HitsAllAdjacent)
-            {
-                // Hits everyone adjacent automatically - no target to pick.
-                ExecutePendingAttack(null);
-                return;
             }
 
             _targetCandidates = validTargets;
@@ -4489,6 +4560,259 @@ namespace SagesOfOzvaram
             }
         }
 
+        /// <summary>TurnSystem.StatusEffectEscalated handler - logs an escalating effect (e.g. Burning) moving up a tier.</summary>
+        private void ShowStatusEffectEscalated(BaseUnit unit, StatusEffect effect)
+        {
+            ShowCombatMessage($"{unit.Name}'s {effect.EffectiveFamily.ToLowerInvariant()} worsens to {effect.Name}!");
+        }
+
+        /// <summary>TurnSystem.TimedEffectDamageDealt handler - shows the damage number and combat-log line for a damage-over-time tick (Weak Burning, Poisoned, Weak Bleed), which TurnSystem itself deals but can't display.</summary>
+        private void ShowTimedEffectDamage(BaseUnit unit, StatusEffect effect, int damage)
+        {
+            SpawnDamageNumber(unit, damage);
+            bool burning = effect.EffectiveFamily == StatusEffect.BurningFamily;
+            string verb = burning ? "burns for" : "takes";
+            string suffix = burning ? $" ({effect.Name})" : $" from {effect.Name}";
+            ShowCombatMessage($"{unit.Name} {verb} {damage} damage{suffix}!");
+        }
+
+        /// <summary>True if it's currently raining on (col, row) - i.e. raining at all, and the tile is inside the weather's area.</summary>
+        private bool IsRainingOn(int col, int row) =>
+            _weather != null && _weather.IsRaining && _weather.Area.Covers(_hexGrid, col, row);
+
+        /// <summary>True if (col, row) is a dirt tile that currently counts as Mud (rain, or within WeatherSystem.MudLingerTurns after it, inside the weather's area).</summary>
+        private bool IsMudTile(int col, int row) =>
+            _weather != null && _weather.GroundIsMuddy && _weather.Area.Covers(_hexGrid, col, row)
+                && _map.GetTile(col, row)?.Type == "dirt";
+
+        /// <summary>
+        /// Once-per-ROUND weather roll (UnitTurnStarted handler, guarded by _lastWeatherTickTurn
+        /// like TickFireAndFlames, and called directly for Turn 1). Subscribed BEFORE
+        /// TickFireAndFlames so fresh rain soaks everything (putting fires out) before fire gets
+        /// a chance to spread that round. Also counts down fixed-duration object wetness. See Combat.WeatherSystem for the roll rules.
+        /// </summary>
+        private void TickWeather(BaseUnit unitWhoseTurnStarted)
+        {
+            if (_weather == null || _turnSystem == null || _turnSystem.CurrentTurn == _lastWeatherTickTurn)
+                return;
+            _lastWeatherTickTurn = _turnSystem.CurrentTurn;
+
+            TickObjectWetness();
+
+            switch (_weather.OnNewTurn())
+            {
+                case WeatherChange.RainStarted:
+                    OnRainStarted();
+                    break;
+                case WeatherChange.RainStopped:
+                    OnRainStopped();
+                    break;
+                case WeatherChange.RainWetnessDried:
+                    OnRainWetnessDried();
+                    break;
+            }
+        }
+
+        private void OnRainStarted()
+        {
+            ShowCombatMessage($"It starts to rain! ({_weather.RainTurnsRemaining} turn{(_weather.RainTurnsRemaining == 1 ? "" : "s")})");
+
+            SoakRainArea();
+        }
+
+        /// <summary>Rain soaks every unroofed tile it covers - units, trees and grass get wet, fires go out (grass under them spared). Returns how many fires it put out. Run when rain starts, at the end of every unit's turn while it rains (RainEndOfTurnSweep), and after grass/trees are seeded (SeedMapObjects), so nothing created mid-rain escapes it.</summary>
+        private int SoakRainArea()
+        {
+            int doused = 0;
+            for (int col = 0; col < _hexGrid.Width; col++)
+                for (int row = 0; row < _hexGrid.Height; row++)
+                    if (IsRainingOn(col, row) && _map.GetTile(col, row)?.Roofed != true)
+                        if (ApplyWetToTile(col, row, -1))
+                            doused++;
+            return doused;
+        }
+
+        /// <summary>TurnSystem.UnitTurnEnded handler: while it rains, at the end of every unit's turn the rain puts out any fire started that turn (e.g. a Flame Burst cast in the rain - the flames appear, then the rain douses them and spares the grass) and soaks every unit, which removes Burning before its end-of-turn tick could deal damage.</summary>
+        private void RainEndOfTurnSweep(BaseUnit unitWhoseTurnEnded)
+        {
+            if (_weather == null || !_weather.IsRaining)
+                return;
+            if (SoakRainArea() > 0)
+                ShowCombatMessage("The rain puts out the fires.");
+        }
+
+        /// <summary>Rain stopping doesn't dry anything yet - rain-soaked things stay Wet for WeatherSystem.WetLingerTurns more Turns (same as Mud lingering), then OnRainWetnessDried dries them all at once.</summary>
+        private void OnRainStopped()
+        {
+            ShowCombatMessage($"The rain stops. Everything stays wet for {WeatherSystem.WetLingerTurns} more turns.");
+        }
+
+        /// <summary>WetLingerTurns after the rain stopped: dries everything the rain soaked (Wet with no fixed duration, -1) - units and objects together, on the same Turn boundary, so no unit dries a turn earlier than another just because of turn order. Wetness from a fixed-duration source (a future water spell) keeps its own countdown.</summary>
+        private void OnRainWetnessDried()
+        {
+            ShowCombatMessage("Everything has dried off.");
+            foreach (var unit in _units)
+                unit.StatusEffects.RemoveAll(e => e.Name == StatusEffect.WetName && e.TurnsRemaining == -1);
+            foreach (var obj in AllWettableObjects().Where(o => o.WetTurnsRemaining == -1))
+                obj.WetTurnsRemaining = 0;
+        }
+
+        /// <summary>Every MapObject that can be wet (trees and grass) - FlameTiles aren't included, since getting wet removes them instead.</summary>
+        private IEnumerable<Objects.MapObject> AllWettableObjects() =>
+            _trees.Cast<Objects.MapObject>().Concat(_grassPatches);
+
+        /// <summary>
+        /// Makes everything on (col, row) wet - THE way anything gets wet, whether from rain
+        /// (OnRainStarted, per tile) or, later, a water ability/spell/attack covering an area
+        /// (ApplyWetToArea): a FlameTile is removed outright (the
+        /// grass it was burning is spared - put back, now wet), a Tree stops burning and can't re-ignite while wet, a
+        /// GrassPatch can't catch fire from spreading flames while wet, and a living unit gets the Wet status (which puts out
+        /// its Burning - see StatusEffect.CreateWet). `durationTurns` -1 = until the rain stops,
+        /// &gt;0 = that many rounds (objects) / own turns (units).
+        /// </summary>
+        private bool ApplyWetToTile(int col, int row, int durationTurns)
+        {
+            // Water puts the fire out before it finishes burning, so the grass it was burning
+            // survives (put back, wet). Only a fire that burns out on its own destroys its grass.
+            var flame = _flameTiles.FirstOrDefault(f => f.Tile == (col, row));
+            if (flame != null)
+            {
+                _flameTiles.Remove(flame);
+                if (flame.BurningGrass != null && !_grassPatches.Any(g => g.Tile == (col, row)))
+                    _grassPatches.Add(flame.BurningGrass);
+            }
+
+            var tree = _trees.FirstOrDefault(t => t.IsActive && t.Tile == (col, row));
+            if (tree != null)
+            {
+                tree.MakeWet(durationTurns);
+                tree.IsBurning = false;
+            }
+
+            _grassPatches.FirstOrDefault(g => g.Tile == (col, row))?.MakeWet(durationTurns);
+
+            var unit = _units.FirstOrDefault(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == (col, row));
+            if (unit != null)
+                SoakUnit(unit, durationTurns);
+
+            return flame != null;
+        }
+
+        /// <summary>ApplyWetToTile over every tile in `tiles` - the hook for a future area-wetting ability/spell/attack.</summary>
+        private void ApplyWetToArea(IEnumerable<(int col, int row)> tiles, int durationTurns)
+        {
+            foreach (var (col, row) in tiles)
+                ApplyWetToTile(col, row, durationTurns);
+        }
+
+        /// <summary>Applies Wet to a unit, never shortening Wet it already has (indefinite beats any count, otherwise the longer wins), and logs it if that put a fire out.</summary>
+        private void SoakUnit(BaseUnit unit, int durationTurns)
+        {
+            int existing = unit.StatusEffects.FirstOrDefault(e => e.Name == StatusEffect.WetName)?.TurnsRemaining ?? 0;
+            bool hadWet = unit.HasStatusEffect(StatusEffect.WetName);
+            int turns = !hadWet ? durationTurns
+                : (existing == -1 || durationTurns == -1) ? -1
+                : Math.Max(existing, durationTurns);
+            if (hadWet && turns == existing)
+                return; // already at least this wet
+
+            bool wasBurning = unit.IsBurning;
+            unit.ApplyStatusEffect(StatusEffect.CreateWet(turns));
+            if (wasBurning)
+                ShowCombatMessage($"The water puts out the fire on {unit.Name}.");
+        }
+
+        /// <summary>Counts down fixed-duration wetness on trees/grass once per round (TickWeather). Units' own Wet counts down with their other status effects.</summary>
+        private void TickObjectWetness()
+        {
+            foreach (var obj in AllWettableObjects().Where(o => o.WetTurnsRemaining > 0))
+                obj.WetTurnsRemaining--;
+        }
+
+        /// <summary>
+        /// Keeps every unit's weather/terrain statuses in step with where it's standing - run
+        /// every frame from Update (cheap: a handful of units), so it catches every way a unit
+        /// can end up somewhere (walking, Blink, knockback, Leap, a fresh summon) without
+        /// hooking each one. While it rains, a unit that walks onto an unroofed tile in the area
+        /// gets soaked (objects don't move, so OnRainStarted already soaked them). Muddy is purely
+        /// positional: on a Mud tile = Muddy, anywhere else = not.
+        /// </summary>
+        private void ApplyWeatherToUnits()
+        {
+            if (_weather == null)
+                return;
+
+            foreach (var unit in _units)
+            {
+                if (!unit.IsAlive)
+                    continue;
+
+                var (col, row) = _hexGrid.WorldToHex(unit.Position);
+
+                if (IsRainingOn(col, row) && _map.GetTile(col, row)?.Roofed != true)
+                    SoakUnit(unit, -1);
+
+                bool onMud = IsMudTile(col, row);
+                bool isMuddy = unit.HasStatusEffect(StatusEffect.MuddyName);
+                if (onMud && !isMuddy)
+                    unit.ApplyStatusEffect(StatusEffect.CreateMuddy());
+                else if (!onMud && isMuddy)
+                    unit.RemoveStatusEffect(StatusEffect.MuddyName);
+            }
+        }
+
+        /// <summary>
+        /// Dev-console "weather" handler (see DevConsole.WeatherCallback):
+        /// "weather" = show the current weather; "weather &lt;WeatherID&gt; &lt;Area&gt; [turns]" = summon it,
+        /// e.g. "weather 01 all" = rain over the entire map for 1d10 turns (or [turns]),
+        /// "weather 00 all" = clear skies. WeatherID is a WeatherType value (00 Clear, 01 Rain).
+        /// Area is "all" only for now - ranges come later.
+        /// </summary>
+        private string DevWeatherCommand(string[] args)
+        {
+            if (_weather == null)
+                return "No weather on this map (Open World, or no match running).";
+            if (args.Length == 0)
+                return DescribeWeather();
+            if (args.Length < 2)
+                return "Usage: weather <WeatherID> <Area> [turns] - e.g. 'weather 01 all'. WeatherID: 00=Clear, 01=Rain. Area: all.";
+
+            if (!int.TryParse(args[0], out int weatherId) || !Enum.IsDefined(typeof(WeatherType), weatherId))
+                return $"Unknown WeatherID '{args[0]}'. Valid: 00=Clear, 01=Rain.";
+            if (!args[1].Equals("all", StringComparison.OrdinalIgnoreCase))
+                return $"Unknown area '{args[1]}'. Only 'all' (entire map) is supported for now.";
+
+            _weather.Area = WeatherArea.EntireMap;
+            switch ((WeatherType)weatherId)
+            {
+                case WeatherType.Rain:
+                    int turns = args.Length > 2 && int.TryParse(args[2], out int t) && t > 0
+                        ? t
+                        : new Random().Next(1, WeatherSystem.MaxRainTurns + 1);
+                    _weather.ForceRain(turns);
+                    OnRainStarted();
+                    return $"Rain summoned over the entire map for {_weather.RainTurnsRemaining} turn(s).";
+
+                case WeatherType.Clear:
+                    if (!_weather.ForceStop())
+                        return "Skies are already clear.";
+                    OnRainStopped();
+                    return $"Rain stopped. Wet and mud linger {_weather.MudTurnsRemaining} turn(s); next rain roll in {_weather.CooldownTurnsRemaining} turn(s).";
+            }
+            return DescribeWeather();
+        }
+
+        /// <summary>One-line weather summary for the HUD and the "weather" console command.</summary>
+        private string DescribeWeather()
+        {
+            if (_weather == null)
+                return "Weather: none";
+            if (_weather.IsRaining)
+                return $"Weather: Rain ({_weather.RainTurnsRemaining} turn{(_weather.RainTurnsRemaining == 1 ? "" : "s")} left)";
+            string mud = _weather.MudTurnsRemaining > 0 ? $", wet/mud dries in {_weather.MudTurnsRemaining}" : "";
+            return $"Weather: Clear{mud}";
+        }
+
         /// <summary>
         /// Fire/wildfire tick, subscribed to TurnSystem.UnitTurnStarted right alongside
         /// ApplyManaAuras - but, unlike every effect that fires once per UNIT's own turn
@@ -4499,8 +4823,8 @@ namespace SagesOfOzvaram
         /// of how every other timed effect in the game already ticks.
         ///
         /// Four things happen, in order, every time this actually fires: (1) every living Weak
-        /// Burning unit takes WeakBurningDamagePerTick flat true damage and has a
-        /// WeakBurningSpreadChance chance to spread a fresh Weak Burning onto one random living
+        /// Burning unit has a WeakBurningSpreadChance chance (its own damage is NOT dealt here -
+        /// it ticks at the end of that unit's own turn, see StatusEffect.CreateWeakBurning) to spread a fresh Weak Burning onto one random living
         /// adjacent unit of ANY team that doesn't already have it ("a chance to 'spread' to
         /// adjacent units, regardless of faction or affiliation"); (2) every Weak Burning unit
         /// also ignites the grass tile it's standing on AND every grass tile adjacent to it
@@ -4535,26 +4859,20 @@ namespace SagesOfOzvaram
                 return;
             _lastFireTickTurn = _turnSystem.CurrentTurn;
 
-            foreach (var burningUnit in _units.Where(u => u.IsAlive && u.HasStatusEffect("Weak Burning")).ToList())
+            foreach (var burningUnit in _units.Where(u => u.IsAlive && u.IsBurning).ToList())
             {
-                burningUnit.ApplyTrueDamage(WeakBurningDamagePerTick);
-                ShowCombatMessage($"{burningUnit.Name} burns for {WeakBurningDamagePerTick} damage!");
-
-                var source = burningUnit.StatusEffects.FirstOrDefault(e => e.Name == "Weak Burning")?.Source;
-                if (source != null)
-                    burningUnit.AddAggro(source, 1);
-
+                // Weak Burning's own damage is NOT dealt here - it ticks at the end of the
+                // burning unit's own turn via TurnSystem.DispatchTimedEffects (see
+                // StatusEffect.CreateWeakBurning). This loop only handles the once-per-round
+                // grass ignition and unit-to-unit spread, which need HexGrid access.
                 var hex = _hexGrid.WorldToHex(burningUnit.Position);
                 TryIgniteTile(hex.col, hex.row);
                 foreach (var neighborHex in _hexGrid.GetNeighbors(hex.col, hex.row))
                     TryIgniteTile(neighborHex.col, neighborHex.row);
 
-                if (!burningUnit.IsAlive)
-                    continue; // the tick above may have just killed it - nothing left to spread from
-
                 if (_fireRandom.NextDouble() < WeakBurningSpreadChance)
                 {
-                    var spreadCandidates = _units.Where(u => u != burningUnit && u.IsAlive && !u.HasStatusEffect("Weak Burning")
+                    var spreadCandidates = _units.Where(u => u != burningUnit && u.IsAlive && !u.IsBurning
                             && _hexGrid.GetDistance(hex.col, hex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) == 1)
                         .ToList();
                     if (spreadCandidates.Count > 0)
@@ -4583,7 +4901,7 @@ namespace SagesOfOzvaram
                 foreach (var neighborHex in _hexGrid.GetNeighbors(flame.Tile.col, flame.Tile.row))
                 {
                     var adjacentUnit = _units.FirstOrDefault(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == neighborHex);
-                    if (adjacentUnit != null && !adjacentUnit.HasStatusEffect("Weak Burning") && _fireRandom.NextDouble() < FlameTileAdjacentIgniteChance)
+                    if (adjacentUnit != null && !adjacentUnit.IsBurning && _fireRandom.NextDouble() < FlameTileAdjacentIgniteChance)
                         IgniteUnit(adjacentUnit, null);
 
                     TryIgniteTree(neighborHex.col, neighborHex.row, FlameTileTreeAdjacentIgniteChance);
@@ -4636,27 +4954,40 @@ namespace SagesOfOzvaram
         /// <summary>Applies (or refreshes, taking the longer duration - same rule every other duration-based affliction uses) a plain Weak Burning StatusEffect with no real "attacker" behind it, e.g. a FlameTile's own ignition or Weak Burning's unit-to-unit spread - `source` is credited for aggro same as a real attacker (null for a FlameTile, which has no single stable owner once a wildfire's spread several tiles deep).</summary>
         private void IgniteUnit(BaseUnit unit, BaseUnit source)
         {
-            int turns = Math.Max(unit.GetStatusEffectTurnsRemaining("Weak Burning"), WeakBurningDefaultDurationTurns);
-            unit.ApplyStatusEffect(new StatusEffect
-            {
-                Name = "Weak Burning",
-                Type = StatusEffectType.Affliction,
-                TurnsRemaining = turns,
-                Source = source,
-            });
+            StatusEffect.ApplyOrRefreshBurning(unit, WeakBurningDefaultDurationTurns, source);
         }
 
         /// <summary>Sets IsBurning on the living, not-yet-burning Tree (if any) standing at (col, row), subject to `chance` (1f = always, used for a FlameTile's own tile; FlameTileTreeAdjacentIgniteChance otherwise) - see TickFireAndFlames/Objects.Tree.</summary>
         private void TryIgniteTree(int col, int row, float chance)
         {
-            var tree = _trees.FirstOrDefault(t => t.IsActive && !t.IsBurning && t.Tile == (col, row));
+            var tree = _trees.FirstOrDefault(t => t.IsActive && !t.IsBurning && !t.IsWet && t.Tile == (col, row));
             if (tree == null)
-                return;
+                return; // no tree, already burning, or wet
 
             if (chance < 1f && _fireRandom.NextDouble() >= chance)
                 return;
 
             tree.IsBurning = true;
+        }
+
+        /// <summary>Applies a move's effects on the map itself (not on units) after AttackResolver.Resolve - currently just Move.IgnitesGrassInRadius (e.g. Flame Burst), which ignites every grass tile within HitsRadiusAroundSelf hexes of the caster, excluding the caster's own tile so the caster isn't left standing in its own fire. Called from both ExecutePendingAttack (player) and TryAiAttack (AI) so the two never drift apart.</summary>
+        private void ApplyMoveTileEffects(BaseUnit caster, Move move)
+        {
+            if (!move.IgnitesGrassInRadius || move.HitsRadiusAroundSelf <= 0)
+                return;
+
+            var casterHex = _hexGrid.WorldToHex(caster.Position);
+            int radius = move.HitsRadiusAroundSelf;
+            for (int col = casterHex.col - radius * 2; col <= casterHex.col + radius * 2; col++)
+            {
+                for (int row = casterHex.row - radius * 2; row <= casterHex.row + radius * 2; row++)
+                {
+                    if ((col, row) == casterHex || !_hexGrid.IsInBounds(col, row))
+                        continue;
+                    if (_hexGrid.GetDistance(casterHex.col, casterHex.row, col, row) <= radius)
+                        TryIgniteTile(col, row, directFire: true);
+                }
+            }
         }
 
         /// <summary>
@@ -4670,21 +5001,26 @@ namespace SagesOfOzvaram
         /// has burned once, there's nothing left for TryIgniteTile to catch. The tile's own Type
         /// is changed away from "grass" entirely once the resulting FlameTile later burns out, not
         /// here - see TickFireAndFlames.
+        /// `directFire` = a fire attack/spell aimed at this tile (e.g. Flame Burst's ring) rather
+        /// than fire spreading on its own: it lights even WET grass (on request - the flames
+        /// appear, then rain/water puts them out and the grass survives, see ApplyWetToTile),
+        /// while spreading fire can't catch wet grass at all. The GrassPatch is held on the
+        /// FlameTile (BurningGrass) rather than discarded, so dousing can give it back.
         /// </summary>
-        private void TryIgniteTile(int col, int row)
+        private void TryIgniteTile(int col, int row, bool directFire = false)
         {
             if (!_hexGrid.IsInBounds(col, row))
                 return;
 
             var patch = _grassPatches.FirstOrDefault(g => g.Tile == (col, row));
-            if (patch == null)
-                return;
+            if (patch == null || (patch.IsWet && !directFire))
+                return; // no grass to burn, or it's wet and this is only spreading fire
 
             if (_flameTiles.Any(f => f.Tile == (col, row)))
                 return;
 
             _grassPatches.Remove(patch);
-            _flameTiles.Add(new FlameTile((col, row), FlameTileDurationTurns));
+            _flameTiles.Add(new FlameTile((col, row), FlameTileDurationTurns, patch));
         }
 
         /// <summary>
@@ -4717,6 +5053,11 @@ namespace SagesOfOzvaram
                         SpawnTree(col, row);
                 }
             }
+
+            // The Turn-1 weather roll happens before this runs (see EnterTestMode/
+            // EnterOriginalMode) - if it's already raining, soak the fresh grass/trees too.
+            if (_weather != null && _weather.IsRaining)
+                SoakRainArea();
         }
 
         /// <summary>
@@ -4862,7 +5203,7 @@ namespace SagesOfOzvaram
             // equipped weapon's AttackPower to read anything at all.
             Weapon effectiveWeapon = move.WeaponDamagePercent > 0f ? _playerUnit.EquippedWeapon : null;
 
-            if (!move.HitsAllAdjacent && move.HitsRadiusAroundSelf <= 0)
+            if (move.RequiresTarget)
             {
                 var validTargets = GetValidAttackTargets(move, effectiveWeapon);
                 if (validTargets.Count == 0)
@@ -4878,7 +5219,7 @@ namespace SagesOfOzvaram
             _pendingSpellCard = card;
             _cardMenuActive = false;
 
-            if (move.HitsAllAdjacent || move.HitsRadiusAroundSelf > 0)
+            if (!move.RequiresTarget)
             {
                 ExecutePendingAttack(null);
             }
@@ -6493,6 +6834,7 @@ namespace SagesOfOzvaram
         private void ExecutePendingAttack(BaseUnit target, HexDirection? aimDirection = null)
         {
             var outcomes = AttackResolver.Resolve(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map, _units, aimDirection);
+            ApplyMoveTileEffects(_playerUnit, _pendingMove);
             SpawnAttackAnimations(_playerUnit, _pendingMove, outcomes);
             ShowCombatMessage(BuildCombatLogMessage(_playerUnit, _pendingMove, outcomes), BuildDamageCalcLines(_pendingMove, outcomes));
 
@@ -6728,6 +7070,8 @@ namespace SagesOfOzvaram
                 var mit = o.Mitigation;
                 if (mit.VulnerabilityPercent > 0f)
                     line += $" -> +{mit.VulnerabilityPercent:P0} racial vulnerability";
+                if (mit.StatusTypeModifierSource != null)
+                    line += $" -> {(mit.StatusTypeModifierPercent >= 0f ? "+" : "")}{mit.StatusTypeModifierPercent:P0} {mit.StatusTypeModifierSource}";
                 line += $" -> {(mit.IsPhysical ? "DEF" : "RES")} {mit.MitigationPercent:0.#}% mitigation";
                 if (mit.MarkedBonusPercent > 0f)
                     line += $" -> +{mit.MarkedBonusPercent:P0} Marked";
@@ -6740,6 +7084,8 @@ namespace SagesOfOzvaram
                     string bonusLine = $"    [dmg calc] vs {o.Target.Name}, specialist bonus hit: {bonusMit.InputDamage}";
                     if (bonusMit.VulnerabilityPercent > 0f)
                         bonusLine += $" -> +{bonusMit.VulnerabilityPercent:P0} racial vulnerability";
+                    if (bonusMit.StatusTypeModifierSource != null)
+                        bonusLine += $" -> {(bonusMit.StatusTypeModifierPercent >= 0f ? "+" : "")}{bonusMit.StatusTypeModifierPercent:P0} {bonusMit.StatusTypeModifierSource}";
                     bonusLine += $" -> {(bonusMit.IsPhysical ? "DEF" : "RES")} {bonusMit.MitigationPercent:0.#}% mitigation";
                     if (bonusMit.MarkedBonusPercent > 0f)
                         bonusLine += $" -> +{bonusMit.MarkedBonusPercent:P0} Marked";
@@ -6950,7 +7296,7 @@ namespace SagesOfOzvaram
             // deltaTime (not a flat per-frame step) so it's
             // smooth and frame-rate-independent instead of speeding up or stuttering with the
             // frame rate - this was the actual cause of View Map feeling laggy/jittery.
-            if (!_turnMenuActive && !_attackMenuActive && !_cardMenuActive && !_abilitiesMenuActive && !_itemsMenuActive && !_itemDetailActive)
+            if (!_turnMenuActive && !_tileMenuActive && !_attackMenuActive && !_cardMenuActive && !_abilitiesMenuActive && !_itemsMenuActive && !_itemDetailActive)
             {
                 float panSpeed = 400f; // pixels/second
                 if (keyboardState.IsKeyDown(Keys.W))
@@ -7000,9 +7346,9 @@ namespace SagesOfOzvaram
             // scroll wheel to scroll its (possibly overflowing) text instead (see
             // HandleItemDetailInput/DrawItemDetail); without this, the same wheel notch would
             // both scroll the panel AND zoom the camera underneath it.
-            if (!_itemDetailActive)
+            if (!_itemDetailActive && !IsMouseOverInspectPanel(mouseState))
             {
-                bool cameraIsUnitLocked = !_viewingMap && !_movementModeActive && !IsTargetingModeActive;
+                bool cameraIsUnitLocked = !_viewingMap && !_movementModeActive && !_tileMenuActive && !IsTargetingModeActive;
                 Vector2 zoomOrigin = cameraIsUnitLocked ? _renderer.CameraPosition : new Vector2(mouseState.X, mouseState.Y);
                 if (mouseState.ScrollWheelValue > _previousMouseState.ScrollWheelValue)
                 {
@@ -7173,8 +7519,12 @@ namespace SagesOfOzvaram
                 {
                     Vector2 worldPos = _hexGrid.HexToWorld(col, row);
                     Tile tile = _map.GetTile(col, row);
-                    Color fillColor = GetTileColor(tile?.Type ?? "grass");
+                    Color fillColor = IsMudTile(col, row) ? MudTileColor : GetTileColor(tile?.Type ?? "grass");
                     DrawHexFilled(worldPos, fillColor, Color.DarkGray);
+
+                    // Rain: a cool blue wash over every tile it's falling on.
+                    if (IsRainingOn(col, row))
+                        DrawHexFilled(worldPos, new Color(40, 70, 140, 70), new Color(40, 70, 140, 70));
 
                     // A small procedural tuft, same "no real art yet" placeholder treatment the
                     // Portal/Trap already get, since no grass sprite asset exists.
@@ -7225,6 +7575,8 @@ namespace SagesOfOzvaram
                 DrawMovementRange();
                 DrawMovementPathPreview(viewportSize);
             }
+
+            DrawTileMenuHighlight();
 
             var mouseState = Mouse.GetState();
 
@@ -7715,6 +8067,16 @@ namespace SagesOfOzvaram
             {
                 _spriteBatch.DrawString(_font, $"Turn {_turnSystem.CurrentTurn}", new Vector2(16, 16), Color.White);
 
+                if (_weather != null)
+                {
+                    if (_weather.IsRaining)
+                        DrawRainStreaks(viewportSize, gameTime);
+                    string weatherText = DescribeWeather();
+                    Vector2 weatherSize = _font.MeasureString(weatherText) * 0.6f;
+                    _spriteBatch.DrawString(_font, weatherText, new Vector2(viewportSize.X - weatherSize.X - 16, 16),
+                        _weather.IsRaining ? Color.LightSkyBlue : Color.White, 0f, Vector2.Zero, 0.6f, SpriteEffects.None, 0f);
+                }
+
                 if (_turnSystem.CurrentUnit == _playerUnit)
                 {
                     _spriteBatch.DrawString(_font, $"AP: {_playerUnit.CurrentAP}/{_playerUnit.MaxAP}", new Vector2(16, 40), Color.White);
@@ -7742,6 +8104,9 @@ namespace SagesOfOzvaram
 
                 if (playerRestricted)
                     DrawRestrictedMenu(viewportSize);
+
+                if (_tileMenuActive && _activeAttackEffects.Count == 0)
+                    DrawTileMenu(viewportSize);
 
                 if (_attackMenuActive)
                     DrawAttackMenu(viewportSize);
@@ -8346,7 +8711,7 @@ namespace SagesOfOzvaram
             if (GetTeamOutlineColor(unit).HasValue)
                 lines.Add($"Faction: {GetTeamRoot(unit).Class}");
 
-            lines.Add($"Type: {unit.Race}");
+            lines.Add($"Type: {string.Join(", ", unit.Types)}");
 
             if (unit.Class != HeroClass.None)
                 lines.Add($"Class: {unit.Class}");
@@ -8426,19 +8791,19 @@ namespace SagesOfOzvaram
         /// "Knocked Down" is handled HERE instead (by name) since its real -75% accuracy penalty
         /// is a flat multiplier baked directly into Move.GetHitChance, not a StatusEffect field at
         /// all - this is purely a readable mirror of that, not a second source of truth for it.
-        /// "Weak Burning" is handled the exact same way, for the exact same reason: its real
-        /// damage/spread/wildfire-ignition behavior all lives in Game1.TickFireAndFlames, keyed
-        /// off the unit's Name == "Weak Burning" rather than any StatusEffect field, since a flat
-        /// per-tick damage number and grid-aware spread don't fit the generic %maxHP-tick/stat-
-        /// bonus shape every other field here mirrors.
+        /// Burning (any tier, matched by StatusEffect.Family) gets its own line too: its current
+        /// tier's flat DamageFlatPerTick and how many ticks until it escalates (see
+        /// StatusEffect.ApplyOrRefreshBurning/TryEscalate).
         /// </summary>
         private List<string> GetStatusEffectDescriptorParts(BaseUnit unit, StatusEffect effect)
         {
             var parts = new List<string>();
             if (effect.Name == "Knocked Down")
                 parts.Add("-75% ACC");
-            if (effect.Name == "Weak Burning")
-                parts.Add($"-{WeakBurningDamagePerTick} dmg/turn, may spread");
+            if (effect.EffectiveFamily == StatusEffect.BurningFamily)
+                parts.Add(effect.Rank == StatusRank.Severe
+                    ? $"-{effect.DamageFlatPerTick} dmg at end of turn, may spread"
+                    : $"-{effect.DamageFlatPerTick} dmg at end of turn, worsens in {effect.EscalatesEveryTurns - effect.TicksAtCurrentRank}, may spread");
 
             if (effect.StrengthBonus != 0) parts.Add($"{SignedNumber(effect.StrengthBonus)} STR");
             if (effect.AccuracyBonus != 0) parts.Add($"{SignedNumber(effect.AccuracyBonus)} ACC");
@@ -8448,6 +8813,10 @@ namespace SagesOfOzvaram
             if (effect.SpeedBonus != 0) parts.Add($"{SignedNumber(effect.SpeedBonus)} Speed");
             if (effect.MaxHPBonus != 0) parts.Add($"{SignedNumber(effect.MaxHPBonus)} Max HP");
             if (effect.AccuracyReductionPercent > 0f) parts.Add($"-{effect.AccuracyReductionPercent * 100f:0}% ACC");
+            if (effect.EvasionReductionPercent > 0f) parts.Add($"-{effect.EvasionReductionPercent * 100f:0}% EVA");
+            if (effect.DamageTypeTakenModifiers != null)
+                foreach (var (damageType, modifier) in effect.DamageTypeTakenModifiers)
+                    parts.Add($"{(modifier >= 0f ? "+" : "-")}{Math.Abs(modifier) * 100f:0}% {damageType} dmg taken");
             if (effect.ZeroesEvasion) parts.Add($"-{unit.Evasion} EVA");
             if (effect.HealPercentMaxHPPerTurn > 0f) parts.Add($"heals {effect.HealPercentMaxHPPerTurn * 100f:0}% max HP/turn");
             if (effect.DamagePercentMaxHPPerTick > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerTick * 100f:0}% HP/turn");
@@ -8546,6 +8915,9 @@ namespace SagesOfOzvaram
             Canopy(0f, -0.2f, 0.6f, 1f, new Color(76, 175, 80));
         }
 
+        /// <summary>A "dirt" tile while it counts as Mud (see IsMudTile) - darker, wetter brown than plain dirt.</summary>
+        private static readonly Color MudTileColor = new Color(78, 52, 36);
+
         private Color GetTileColor(string tileType)
         {
             return tileType switch
@@ -8559,6 +8931,30 @@ namespace SagesOfOzvaram
                 "dirt" => new Color(165, 42, 42),        // Brown
                 _ => new Color(128, 128, 128)            // Default gray
             };
+        }
+
+        /// <summary>Screen-space falling rain while it's raining - thin translucent streaks scrolling diagonally, placeholder until real weather art exists. Deterministic per streak (no per-frame allocation or RNG state).</summary>
+        private void DrawRainStreaks(Vector2 viewportSize, GameTime gameTime)
+        {
+            const int streakCount = 140;
+            const float fallSpeed = 600f; // px/sec
+            float time = (float)gameTime.TotalGameTime.TotalSeconds;
+            var color = new Color(170, 200, 255, 90);
+
+            for (int i = 0; i < streakCount; i++)
+            {
+                // Cheap hash -> stable per-streak x position, phase and length.
+                uint h = (uint)(i * 2654435761u);
+                float x = h % (uint)Math.Max(1, (int)viewportSize.X);
+                float phase = (h >> 8) % 1000 / 1000f;
+                float length = 10f + (h >> 16) % 12;
+
+                float y = ((time * fallSpeed / viewportSize.Y + phase) % 1f) * (viewportSize.Y + length) - length;
+                float drift = y * 0.15f; // slight diagonal
+                float drawX = (x + drift) % viewportSize.X;
+
+                _spriteBatch.Draw(_whitePixel, new Rectangle((int)drawX, (int)y, 1, (int)length), color);
+            }
         }
 
         private void DrawHexFilled(Vector2 center, Color fillColor, Color outlineColor)
@@ -8690,7 +9086,10 @@ namespace SagesOfOzvaram
             if (_font == null)
                 return;
 
-            var afflictions = unit.StatusEffects.Where(e => e.Type == StatusEffectType.Affliction).ToList();
+            // Neutral environmental effects (Wet, Muddy) share this row, in their own color.
+            var afflictions = unit.StatusEffects
+                .Where(e => e.Type == StatusEffectType.Affliction || e.Type == StatusEffectType.Neutral)
+                .ToList();
             if (afflictions.Count == 0)
                 return;
 
@@ -8705,7 +9104,8 @@ namespace SagesOfOzvaram
 
                 Vector2 size = _font.MeasureString(line) * textScale;
                 Vector2 pos = new Vector2(unit.Position.X - size.X / 2f, y);
-                _spriteBatch.DrawString(_font, line, pos, Color.Red, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+                Color lineColor = effect.Type == StatusEffectType.Neutral ? Color.LightSkyBlue : Color.Red;
+                _spriteBatch.DrawString(_font, line, pos, lineColor, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
                 y += size.Y + lineSpacing;
             }
         }

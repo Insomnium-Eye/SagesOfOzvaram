@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using SagesOfOzvaram.Units;
 
 namespace SagesOfOzvaram.Combat
@@ -6,7 +7,9 @@ namespace SagesOfOzvaram.Combat
     public enum StatusEffectType
     {
         Buff,
-        Affliction
+        Affliction,
+        /// <summary>Neither helpful nor harmful on balance - an environmental state like Wet or Muddy. Not counted in BaseUnit.Buffs/Afflictions.</summary>
+        Neutral,
     }
 
     /// <summary>
@@ -55,6 +58,149 @@ namespace SagesOfOzvaram.Combat
     /// </summary>
     public class StatusEffect
     {
+        public const string WetName = "Wet";
+        public const string MuddyName = "Muddy";
+
+        /// <summary>
+        /// Wet (from rain, on request): a Neutral status that can't be dispelled. Becoming Wet
+        /// puts out any Burning, and a Wet unit can't catch fire. While Wet: Fire damage taken
+        /// -30%, Electric damage taken +50%. `durationTurns` -1 (the default) = until the rain
+        /// that caused it stops (Game1.OnRainWetnessDried removes only these, WeatherSystem.WetLingerTurns after the rain stops); &gt;0 = a fixed number
+        /// of the unit's own turns (e.g. a future water spell), counted down like any other effect.
+        /// </summary>
+        public static StatusEffect CreateWet(int durationTurns = -1) => new StatusEffect
+        {
+            Name = WetName,
+            TurnsRemaining = durationTurns,
+            Type = StatusEffectType.Neutral,
+            CannotBeDispelled = true,
+            RemovesFamiliesOnApply = new[] { BurningFamily },
+            BlocksFamilies = new[] { BurningFamily },
+            DamageTypeTakenModifiers = new Dictionary<DamageType, float>
+            {
+                [DamageType.Fire] = -0.30f,
+                [DamageType.Electric] = 0.50f,
+            },
+        };
+
+        /// <summary>Muddy (standing on a Mud tile - see WeatherSystem.GroundIsMuddy): -3 Speed and -20% Evasion. Neutral, can't be dispelled; Game1 adds/removes it every frame based purely on where the unit is standing, so it never lingers off the mud.</summary>
+        public static StatusEffect CreateMuddy() => new StatusEffect
+        {
+            Name = MuddyName,
+            Type = StatusEffectType.Neutral,
+            CannotBeDispelled = true,
+            SpeedBonus = -3,
+            EvasionReductionPercent = 0.20f,
+        };
+
+        /// <summary>True = no dispel/cleanse effect may remove this (e.g. Wet, Muddy - they come from the environment, and go away when it changes). No cleanse spell exists yet; any future one must check this.</summary>
+        public bool CannotBeDispelled;
+
+        /// <summary>Per-DamageType multiplier on damage taken while this effect is active (e.g. Wet: Fire -0.30, Electric +0.50), applied in BaseUnit.TakeDamage BEFORE DEF/RES mitigation, same spot as a racial vulnerability. Several effects multiply together. Null = none.</summary>
+        public Dictionary<DamageType, float> DamageTypeTakenModifiers;
+
+        /// <summary>% EffectiveEvasion is multiplicatively reduced by while this effect is active (e.g. Muddy: 0.20 = -20%). Strongest active one wins, same rule as AccuracyReductionPercent.</summary>
+        public float EvasionReductionPercent;
+
+        /// <summary>Applying this effect first removes every active effect in these families (e.g. Wet removes Burning). See BaseUnit.ApplyStatusEffect.</summary>
+        public string[] RemovesFamiliesOnApply;
+
+        /// <summary>While this effect is active, no effect in these families can be applied (e.g. Wet blocks Burning). See BaseUnit.IsFamilyBlocked.</summary>
+        public string[] BlocksFamilies;
+
+        /// <summary>Family name shared by every Burning tier ("Weak Burning", "Minor Burning", ...) - see Family. Look Burning up by this (BaseUnit.GetStatusEffectByFamily/IsBurning), never by one tier's full Name, since the Name changes as it escalates.</summary>
+        public const string BurningFamily = "Burning";
+
+        /// <summary>Burning's flat per-tick damage by StatusRank (index = (int)rank): Weak 4, Minor 6, Moderate 8, Major 10, Severe 12.</summary>
+        public static readonly int[] BurningDamageByRank = { 4, 6, 8, 10, 12 };
+
+        /// <summary>How many of the burning unit's own end-of-turn ticks it spends at one tier before escalating to the next (Weak -> Minor -> ... -> Severe, which is the cap).</summary>
+        public const int BurningEscalatesEveryTurns = 3;
+
+        /// <summary>
+        /// The one place Burning is put on a unit, so every source (Flame Burst/Fireball hits, a
+        /// FlameTile, unit-to-unit spread) behaves identically. Units only - Trees/grass have
+        /// their own separate fire handling in Game1.TickFireAndFlames.
+        /// - Not already burning: applies a fresh Weak Burning lasting `durationTurns` (the
+        ///   SOURCE decides the duration - e.g. Flame Burst 5, Fireball 3).
+        /// - Already burning (any tier): ONLY the remaining duration is reset, to the longer of
+        ///   what's left and `durationTurns` (so a shorter fire never cuts a longer burn short).
+        ///   The current tier and its 3-turn escalation progress are kept untouched - re-applying
+        ///   fire keeps a burn going longer, it doesn't speed up escalation.
+        /// Damage, countdown and escalation all happen at the END of the burning unit's OWN turn
+        /// (TurnSystem.DispatchTimedEffects), so a 5-turn Flame Burst burn = 3 Weak ticks, then
+        /// escalates to Minor, then 2 Minor ticks, then expires.
+        /// </summary>
+        public static void ApplyOrRefreshBurning(BaseUnit target, int durationTurns, BaseUnit source)
+        {
+            if (target.IsFamilyBlocked(BurningFamily))
+                return; // e.g. Wet - can't catch fire
+
+            var existing = target.GetStatusEffectByFamily(BurningFamily);
+            if (existing != null)
+            {
+                existing.TurnsRemaining = System.Math.Max(existing.TurnsRemaining, durationTurns);
+                if (source != null)
+                    existing.Source = source;
+                return;
+            }
+
+            target.ApplyStatusEffect(new StatusEffect
+            {
+                Name = $"{StatusRank.Weak} {BurningFamily}",
+                Family = BurningFamily,
+                Type = StatusEffectType.Affliction,
+                Timing = StatusEffectTiming.EndOfTurn,
+                TurnTrigger = StatusEffectTurnTrigger.AffectedUnitsTurn,
+                TurnsRemaining = durationTurns,
+                CountsDownOnTick = true,
+                Rank = StatusRank.Weak,
+                EscalatesEveryTurns = BurningEscalatesEveryTurns,
+                DamageFlatByRank = BurningDamageByRank,
+                DamageFlatPerTick = BurningDamageByRank[(int)StatusRank.Weak],
+                Source = source,
+            });
+        }
+
+        /// <summary>Groups every tier of one escalating effect under a single name (e.g. "Burning" for "Weak Burning"/"Minor Burning"/...) - null for a normal effect, which is its own family (see EffectiveFamily). BaseUnit.ApplyStatusEffect replaces by family, so a unit never holds two tiers of the same effect at once.</summary>
+        public string Family;
+
+        /// <summary>Family if set, otherwise Name.</summary>
+        public string EffectiveFamily => Family ?? Name;
+
+        /// <summary>Current severity tier of an escalating effect (e.g. Burning) - null for an effect with no tiers.</summary>
+        public StatusRank? Rank;
+
+        /// <summary>&gt;0 = every this-many ticks spent at the current Rank, the effect escalates one tier (up to Severe) - see TryEscalate. 0 = never escalates.</summary>
+        public int EscalatesEveryTurns;
+
+        /// <summary>How many ticks this effect has spent at its current Rank - reset to 0 each time it escalates. NOT reset when the effect's duration is refreshed (see ApplyOrRefreshBurning).</summary>
+        public int TicksAtCurrentRank;
+
+        /// <summary>Optional per-Rank DamageFlatPerTick table (index = (int)Rank), re-applied on every escalation. Null = DamageFlatPerTick stays fixed.</summary>
+        public int[] DamageFlatByRank;
+
+        /// <summary>True = TurnsRemaining counts down when this effect ticks (end of the affected unit's own turn, in TurnSystem.DispatchTimedEffects) instead of at the start of its turn (BaseUnit.TickStatusEffects) - so an N-turn effect deals exactly N ticks. Used by Burning.</summary>
+        public bool CountsDownOnTick;
+
+        /// <summary>Counts one tick at the current Rank and, if EscalatesEveryTurns has been reached and the effect isn't already Severe, escalates one tier: bumps Rank, renames to "{Rank} {Family}", re-reads DamageFlatPerTick from DamageFlatByRank, and resets TicksAtCurrentRank. Returns true if it escalated. Called by TurnSystem.DispatchTimedEffects after the tick's damage.</summary>
+        public bool TryEscalate()
+        {
+            if (EscalatesEveryTurns <= 0 || !Rank.HasValue)
+                return false;
+
+            TicksAtCurrentRank++;
+            if (TicksAtCurrentRank < EscalatesEveryTurns || Rank.Value == StatusRank.Severe)
+                return false;
+
+            Rank = Rank.Value + 1;
+            TicksAtCurrentRank = 0;
+            Name = $"{Rank.Value} {EffectiveFamily}";
+            if (DamageFlatByRank != null && (int)Rank.Value < DamageFlatByRank.Length)
+                DamageFlatPerTick = DamageFlatByRank[(int)Rank.Value];
+            return true;
+        }
+
         public string Name;
         public StatusEffectType Type;
 
@@ -92,6 +238,9 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>% of max HP dealt as true damage (bypassing Defense/Resistance, see BaseUnit.ApplyTrueDamage) each time this effect's StartOfTurn/EndOfTurn TurnTrigger matches (e.g. Weak Bleed's 5%/turn). 0 = no per-tick damage. Meaningless for an Active effect.</summary>
         public float DamagePercentMaxHPPerTick;
+
+        /// <summary>Flat true damage (bypassing Defense/Resistance, see BaseUnit.ApplyTrueDamage) dealt each time this effect's StartOfTurn/EndOfTurn TurnTrigger matches (e.g. Weak Burning's 4/turn) - the flat-number sibling of DamagePercentMaxHPPerTick, dispatched by the same TurnSystem.DispatchTimedEffects. Both may be set; they add together. 0 = none. Meaningless for an Active effect.</summary>
+        public int DamageFlatPerTick;
 
         /// <summary>% of max HP dealt as true damage every time the AFFECTED unit spends AP on anything (see BaseUnit.SpendAP) - e.g. Weak Bleed's 1%-per-action. 0 = none. Independent of Timing/TurnTrigger - this checks on action, not on a turn boundary.</summary>
         public float DamagePercentMaxHPPerAction;

@@ -315,7 +315,11 @@ namespace SagesOfOzvaram.Combat
                 outcome.LeveledUpUnit = credited;
             }
 
-            if (move.InflictsStatusEffect != null && Rng.NextDouble() < move.GetStatusEffectChance(attacker, target))
+            // A status the target currently can't receive (e.g. Burning on a Wet unit) doesn't
+            // land at all - no log line, no placement aggro.
+            string inflictedFamily = move.InflictsStatusEffect == "Weak Burning" ? StatusEffect.BurningFamily : move.InflictsStatusEffect;
+            if (move.InflictsStatusEffect != null && !target.IsFamilyBlocked(inflictedFamily)
+                && Rng.NextDouble() < move.GetStatusEffectChance(attacker, target))
             {
                 InflictMoveStatusEffect(attacker, target, move);
                 outcome.StatusApplied = move.InflictsStatusEffect;
@@ -431,33 +435,11 @@ namespace SagesOfOzvaram.Combat
                     });
                     break;
                 case "Weak Burning":
-                    // On request: "Burning is a DOT, it deals a FIXED amount of damage each
-                    // turn. Additionally, it has a chance to 'spread' to adjacent units...
-                    // [and] certain tiles... grass tiles... spawning a 'Flame' [tile]." Named
-                    // "Weak Burning" (not just "Burning"), on a later request, same severity-
-                    // baked-into-the-name convention Weak Blind/Weak Root/Weak Invisibility
-                    // already use - the 4-damage/tick number is specifically the WEAK tier's
-                    // number; nothing above Weak exists yet. The actual per-round damage/spread/
-                    // wildfire-ignition logic all lives in Game1.TickFireAndFlames instead of the
-                    // usual generic TurnSystem dispatch (unlike Poisoned's
-                    // DamagePercentMaxHPPerTick) - Weak Burning's own damage is a flat number, not
-                    // %maxHP, and its spread/ignition both need live HexGrid/Map access
-                    // TurnSystem doesn't have, so this just marks the unit Burning; this
-                    // StatusEffect carries no numeric fields of its own (see
-                    // Game1.GetStatusEffectDescriptorParts' own name-based special case for it,
-                    // same treatment "Knocked Down" already gets, since the same "no stat
-                    // effect" display bug Marked/Poisoned/Vital Shot each hit before their own
-                    // field existed would otherwise hit this too). Take the longer of this and
-                    // any Weak Burning already active, same refresh rule every other duration-based
-                    // affliction here already follows.
-                    int burningTurns = Math.Max(target.GetStatusEffectTurnsRemaining("Weak Burning"), move.StatusDurationTurns);
-                    target.ApplyStatusEffect(new StatusEffect
-                    {
-                        Name = "Weak Burning",
-                        Type = StatusEffectType.Affliction,
-                        TurnsRemaining = burningTurns,
-                        Source = attacker,
-                    });
+                    // Burning (on request): a flat-damage DOT that starts at Weak and escalates a
+                    // tier every 3 of the victim's own turns; duration comes from the move
+                    // (StatusDurationTurns, e.g. Flame Burst 5). A hit on an already-burning unit
+                    // only resets the duration - see StatusEffect.ApplyOrRefreshBurning.
+                    StatusEffect.ApplyOrRefreshBurning(target, move.StatusDurationTurns, attacker);
                     break;
             }
         }

@@ -102,6 +102,12 @@ namespace SagesOfOzvaram.Combat
         /// <summary>&gt;0 = this move hits EVERY living unit (any team, same "no filter" rule HitsAllAdjacent/HitsCone already use) within this many hexes of the ATTACKER's OWN position - no separate target pick at all, same "just confirm and resolve" shape HitsAllAdjacent already uses (e.g. Flame Burst: 3), just a wider/configurable radius instead of a fixed 1. Distinct from HitsRadius, which is centered on a separately-picked target (e.g. Arrow Rain) rather than the caster. See AttackResolver.GetRadiusAroundSelfTargets. 0 = no self-centered radius.</summary>
         public int HitsRadiusAroundSelf { get; }
 
+        /// <summary>True = on resolve, every live GrassPatch within HitsRadiusAroundSelf hexes of the caster (caster's own tile excluded) is ignited into a FlameTile via Game1.TryIgniteTile, regardless of whether any unit was hit (e.g. Flame Burst). See Game1.ApplyMoveTileEffects.</summary>
+        public bool IgnitesGrassInRadius { get; }
+
+        /// <summary>False = this move needs no target pick at all: it fires the moment it's cast/confirmed, even if nothing is in range to hit, and resolves around the caster (e.g. Flame Burst, Sword Spin). True = the caster must pick a unit (or tile/direction) first. Defaults to false for HitsAllAdjacent/HitsRadiusAroundSelf moves and true for everything else; pass requiresTarget explicitly to override. Read by Game1's cast/attack-menu dispatch and the AI's usability check instead of re-deriving it from the area flags.</summary>
+        public bool RequiresTarget { get; }
+
         /// <summary>&gt;0 = a fraction (0-1) of the EQUIPPED weapon's EffectivePower is added on top of BaseDamage for this move's damage (e.g. Arrow Rain: 0.5 = +50% of whatever bow/crossbow is equipped) - a deliberately different shape from the normal "weapon AttackPower REPLACES BaseDamage entirely" rule every plain weapon attack/RequiredWeaponTypes move otherwise uses, since this move wants "a small flat base, PLUS a slice of the weapon's own power," not one or the other. Reads Weapon.EffectivePower rather than raw AttackPower specifically so an un-migrated weapon (the Longbow/Crossbow this move requires, neither has a real AttackPower yet) still contributes something sensible instead of 0. Needs Game1.CastSpellAsAttack to actually pass the real equipped weapon through as sourceWeapon for this to read anything at all (see RequiredWeaponTypes's own doc comment) - 0 (the default) leaves the original replace-not-add behavior completely untouched for every other move.</summary>
         public float WeaponDamagePercent { get; }
 
@@ -152,7 +158,7 @@ namespace SagesOfOzvaram.Combat
                     int strengthBuff = 0, int accuracyBuff = 0, int defenseBuff = 0, int resistanceBuff = 0, int intelligenceBuff = 0,
                     int invisibilityRevealRange = 0, bool isBeastBond = false, int speedBuff = 0,
                     int hitsRadius = 0, float weaponDamagePercent = 0f, int silhouetteExtraRangeOverride = 0,
-                    bool grantsGuaranteedNextAttack = false, int hitsRadiusAroundSelf = 0)
+                    bool grantsGuaranteedNextAttack = false, int hitsRadiusAroundSelf = 0, bool ignitesGrassInRadius = false, bool? requiresTarget = null)
         {
             Name = name;
             Description = description;
@@ -220,6 +226,8 @@ namespace SagesOfOzvaram.Combat
             SilhouetteExtraRangeOverride = silhouetteExtraRangeOverride;
             GrantsGuaranteedNextAttack = grantsGuaranteedNextAttack;
             HitsRadiusAroundSelf = hitsRadiusAroundSelf;
+            IgnitesGrassInRadius = ignitesGrassInRadius;
+            RequiresTarget = requiresTarget ?? !(hitsAllAdjacent || hitsRadiusAroundSelf > 0);
         }
 
         /// <summary>
@@ -253,7 +261,7 @@ namespace SagesOfOzvaram.Combat
                 IsMultiShot, RequiredWeaponTypes, HitsLine,
                 StrengthBuff, AccuracyBuff, DefenseBuff, ResistanceBuff, IntelligenceBuff,
                 InvisibilityRevealRange, IsBeastBond, SpeedBuff,
-                HitsRadius, WeaponDamagePercent, SilhouetteExtraRangeOverride, GrantsGuaranteedNextAttack, HitsRadiusAroundSelf);
+                HitsRadius, WeaponDamagePercent, SilhouetteExtraRangeOverride, GrantsGuaranteedNextAttack, HitsRadiusAroundSelf, IgnitesGrassInRadius, RequiresTarget);
         }
 
         /// <summary>

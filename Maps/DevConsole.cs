@@ -66,6 +66,9 @@ namespace SagesOfOzvaram.Maps
         /// </summary>
         public Func<int, int, string> SummonCallback { get; set; }
 
+        /// <summary>Wired to Game1.DevWeatherCommand by Game1 - receives every argument after "weather" ([] = show status, ["01", "all"] = rain over the entire map, ["00", "all"] = clear - see Game1.DevWeatherCommand) and returns a status line.</summary>
+        public Func<string[], string> WeatherCallback { get; set; }
+
         public DevConsole(Map map, AssetRegistry assetRegistry)
         {
             _map = map;
@@ -133,6 +136,11 @@ namespace SagesOfOzvaram.Maps
                         break;
                     case "summon":
                         HandleSummonCommand(parts);
+                        break;
+                    case "weather":
+                        AddOutput(WeatherCallback != null
+                            ? WeatherCallback(parts.Skip(1).ToArray())
+                            : "Error: weather system not connected to the console.");
                         break;
                     default:
                         AddOutput($"Unknown command: {command}. Type 'help' for available commands.");
@@ -706,6 +714,8 @@ namespace SagesOfOzvaram.Maps
             AddOutput("summon <UnitID> <TeamID> - spawn a summon creature directly onto a clicked tile, bypassing AP/MP/hand entirely. TeamID: 0=Neutral, 1=Sorcerer, 2=Warrior, 3=Cleric, 4=Hunter");
             AddOutput("test mode - enter Test Mode: 6x6 grass map, all 4 classes spawned, unlimited AP/MP, deck has every card (Untested first) - pre-release dev tooling, currently the default on launch");
             AddOutput("original mode - switch back to the normal 20x15 procedural map, character select, and standard decks/AP/MP");
+            AddOutput("weather - show the current weather");
+            AddOutput("weather <WeatherID> <Area> [turns] - summon weather, e.g. 'weather 01 all'. WeatherID: 00=Clear, 01=Rain. Area: all (entire map; ranges later). Rain lasts 1d10 turns unless [turns] is given");
             AddOutput("clear - Clear console output");
             AddOutput("help - Show this message");
         }

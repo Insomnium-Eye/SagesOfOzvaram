@@ -49,6 +49,12 @@ namespace SagesOfOzvaram.Combat
         /// <summary>0 = no racial vulnerability applied (see Combat.RaceCatalog.RacialModifiers.DamageVulnerabilities).</summary>
         public float VulnerabilityPercent;
 
+        /// <summary>Net status-based modifier for this DamageType (e.g. -0.30 for Fire vs a Wet target), applied before mitigation. 0 = none. See StatusEffect.DamageTypeTakenModifiers.</summary>
+        public float StatusTypeModifierPercent;
+
+        /// <summary>Name(s) of the effect(s) behind StatusTypeModifierPercent, for the damage log (e.g. "Wet").</summary>
+        public string StatusTypeModifierSource;
+
         /// <summary>0 = no Marked-style bonus applied (see StatusEffect.DamageTakenPercentBonus).</summary>
         public float MarkedBonusPercent;
 

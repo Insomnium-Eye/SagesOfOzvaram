@@ -18,6 +18,7 @@ namespace SagesOfOzvaram.Maps
         private const float MOUNTAIN_THRESHOLD = 0.65f;   // High noise = mountains
         private const float FOREST_THRESHOLD = 0.55f;     // Medium-high = forest
         // Everything else = grass
+        private const double DIRT_CHANCE_IN_GRASS = 0.12; // per grass tile
  
         /// <summary>
         /// Create a new map generator with a seed.
@@ -54,6 +55,11 @@ namespace SagesOfOzvaram.Maps
                     // Determine tile type based on noise value
                     Tile tile = map.GetTile(col, row);
                     tile.Type = GetTerrainType(noiseValue);
+
+                    // Bare dirt patches scattered through open grass (on request) - plain ground
+                    // that turns to Mud while it rains (see Combat.WeatherSystem).
+                    if (tile.Type == "grass" && _random.NextDouble() < DIRT_CHANCE_IN_GRASS)
+                        tile.Type = "dirt";
                     tile.Passable = tile.Type != "mountain"; // Only mountain is impassable for now; water is passable but costs extra AP (see Pathfinder)
                 }
             }

@@ -53,6 +53,12 @@ namespace SagesOfOzvaram.Objects
             if (damageType == DamageType.Sharp)
                 raw *= 1.4f;
 
+            // Wet: same Fire -30% / Electric +50% a Wet unit gets (see StatusEffect.CreateWet).
+            if (IsWet && damageType == DamageType.Fire)
+                raw *= 0.7f;
+            else if (IsWet && damageType == DamageType.Electric)
+                raw *= 1.5f;
+
             HP -= (int)Math.Round(raw);
             if (HP <= 0)
             {

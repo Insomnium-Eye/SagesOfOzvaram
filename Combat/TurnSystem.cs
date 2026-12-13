@@ -28,6 +28,15 @@ namespace SagesOfOzvaram.Combat
         /// <summary>Fires once a unit's turn has actually started (AP/MP reset and ready to act) - NOT fired for a Fainted unit's forced skip, which never really gets a turn. Game1 subscribes to this for turn-start logging (the Aggro System's per-turn console summary) without TurnSystem itself needing any UI/console dependency - this class stays pure game logic.</summary>
         public event Action<BaseUnit> UnitTurnStarted;
 
+        /// <summary>Fires when a unit's turn ends (NextUnit), BEFORE its end-of-turn status ticks (Burning/Poison damage) - so Game1 can e.g. let the rain soak units and put out fires before a burn would tick.</summary>
+        public event Action<BaseUnit> UnitTurnEnded;
+
+        /// <summary>Fires every time DispatchTimedEffects actually deals tick damage (DamagePercentMaxHPPerTick and/or DamageFlatPerTick) - unit hurt, the effect that ticked, total damage dealt. Lets Game1 show the combat message/damage number without TurnSystem needing any UI dependency.</summary>
+        public event Action<BaseUnit, StatusEffect, int> TimedEffectDamageDealt;
+
+        /// <summary>Fires when an escalating effect (e.g. Burning) moves up a tier during DispatchTimedEffects - unit, the effect (already renamed to its new tier). For Game1's combat log.</summary>
+        public event Action<BaseUnit, StatusEffect> StatusEffectEscalated;
+
         /// <summary>Total individual unit actions taken across the whole match so far.</summary>
         public int TotalTurnsTaken { get; private set; }
 
@@ -69,6 +78,7 @@ namespace SagesOfOzvaram.Combat
             // The turn that's ending, not the one about to start - captured before _currentIndex
             // moves, so DispatchTimedEffects(EndOfTurn, ...) below sees whoever just finished
             // acting (see Combat.StatusEffectTiming.EndOfTurn, e.g. Weak Bleed).
+            UnitTurnEnded?.Invoke(CurrentUnit);
             DispatchTimedEffects(StatusEffectTiming.EndOfTurn, CurrentUnit);
 
             TotalTurnsTaken++;
@@ -158,9 +168,14 @@ namespace SagesOfOzvaram.Combat
                     if (!matches)
                         continue;
 
+                    int tickDamage = effect.DamageFlatPerTick;
                     if (effect.DamagePercentMaxHPPerTick > 0f)
+                        tickDamage += (int)Math.Round(unit.EffectiveMaxHP * effect.DamagePercentMaxHPPerTick);
+
+                    if (tickDamage > 0)
                     {
-                        unit.ApplyTrueDamage((int)Math.Round(unit.EffectiveMaxHP * effect.DamagePercentMaxHPPerTick));
+                        unit.ApplyTrueDamage(tickDamage);
+                        TimedEffectDamageDealt?.Invoke(unit, effect, tickDamage);
 
                         // Aggro System: an affliction generates aggro toward whoever inflicted it
                         // every time it TICKS, not just when placed (see StatusEffect.Source/
@@ -168,6 +183,19 @@ namespace SagesOfOzvaram.Combat
                         if (effect.Source != null)
                             unit.AddAggro(effect.Source, 1);
                     }
+
+                    if (effect.CountsDownOnTick && effect.TurnsRemaining > 0)
+                    {
+                        effect.TurnsRemaining--;
+                        if (effect.TurnsRemaining == 0)
+                        {
+                            unit.RemoveStatusEffect(effect.Name);
+                            continue; // expired on this tick - nothing left to escalate
+                        }
+                    }
+
+                    if (effect.TryEscalate())
+                        StatusEffectEscalated?.Invoke(unit, effect);
 
                     if (effect.TurnTrigger == StatusEffectTurnTrigger.NextTurn)
                         unit.RemoveStatusEffect(effect.Name);

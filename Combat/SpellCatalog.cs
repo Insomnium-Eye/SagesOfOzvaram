@@ -142,14 +142,14 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard FlameBurst = new SpellCard(
             "Flame Burst",
-            "Erupts in a 3-tile ring of fire around the caster, dealing low magic damage to every enemy caught in "
-                + "it with a 70% chance to inflict Weak Burning.",
+            "Erupts in a 3-tile ring of fire around the caster, dealing low fire damage to every enemy caught in "
+                + "it with a 70% chance to inflict Burning for 5 turns (worsening every 3 turns; re-burning a target resets the timer), and setting every grass tile in range alight.",
             HeroClass.Sorcerer,
             new Move("Flame Burst", "A bloom of fire blasts outward from the caster in every direction.",
                 apCost: 1, mpCost: 4, range: 0, baseAccuracy: 0.85f, baseDamage: 3,
-                intelligenceDivisor: 4f, damageType: DamageType.Magical,
+                intelligenceDivisor: 4f, damageType: DamageType.Fire,
                 hitsRadiusAroundSelf: 3, inflictsStatusEffect: "Weak Burning", statusEffectChance: 0.70f,
-                statusDurationTurns: 3),
+                statusDurationTurns: 5, ignitesGrassInRadius: true, requiresTarget: false),
             "imgs/Cards/Spells/Flames_CardArt");
 
         public static readonly SpellCard IceSpike = new SpellCard(
@@ -189,7 +189,7 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Sorcerer,
             new Move("Fireball", "Fire given form and hurled with intent.",
                 apCost: 1, mpCost: 6, range: 5, baseAccuracy: 0.80f, baseDamage: 12,
-                intelligenceDivisor: 2f, damageType: DamageType.Magical,
+                intelligenceDivisor: 2f, damageType: DamageType.Fire,
                 inflictsStatusEffect: "Weak Burning", statusEffectChance: 0.25f, statusDurationTurns: 3,
                 animationType: AttackAnimationType.Shooting),
             "imgs/Cards/Spells/Fireball_CardArt");
