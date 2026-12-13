@@ -154,13 +154,19 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard IceSpike = new SpellCard(
             "Ice Spike",
-            "Shoots a spike of ice that impales the first unit in its path, with a chance to inflict Frostbite.",
+            "Shoots a spike of ice: moderate Frost damage plus a little Sharp damage, with a 75% chance to inflict Weak Frostbite for 3 turns and a small chance to cause Bleeding.",
             HeroClass.Sorcerer,
+            // Main hit: moderate magical Frost (7 + INT/2.5). Secondary: a minimal Sharp
+            // component that scales poorly with STR (1 + 0.09 x STR). Its main purpose is
+            // Frostbite (75%, Weak, 3 turns); 5% Bleeding on top.
             new Move("Ice Spike", "A shard of ice, hard and fast enough to punch straight through.",
                 apCost: 1, mpCost: 3, range: 4, baseAccuracy: 0.85f, baseDamage: 7,
-                intelligenceDivisor: 2.5f, damageType: DamageType.Magical,
-                inflictsStatusEffect: "Frostbite", statusEffectChance: 0.25f,
-                animationType: AttackAnimationType.Shooting),
+                intelligenceDivisor: 2.5f, damageType: DamageType.Frost,
+                inflictsStatusEffect: "Weak Frostbite", statusEffectChance: 0.75f, statusDurationTurns: 3,
+                bleedRank: StatusRank.Weak,
+                animationType: AttackAnimationType.Shooting,
+                secondaryBaseDamage: 1, secondaryDamageType: DamageType.Sharp, secondaryStrengthScaling: 0.09f,
+                secondaryStatusEffect: "Bleeding", secondaryStatusEffectChance: 0.05f),
             "imgs/Cards/Spells/IceSpike_CardArt");
 
         public static readonly SpellCard ChainLightning = new SpellCard(

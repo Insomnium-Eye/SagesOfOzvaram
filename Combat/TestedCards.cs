@@ -43,6 +43,7 @@ namespace SagesOfOzvaram.Combat
             "Vital Shot",
             "Mana Shield",
             "Blink",
+            "Flame Burst",
         };
     }
 }

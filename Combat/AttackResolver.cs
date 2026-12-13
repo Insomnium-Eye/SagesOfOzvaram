@@ -32,6 +32,9 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>Same as Mitigation, but for a specialist's separate flat bonus-damage hit (e.g. the Cleric's Mace +3 Light) if this move/weapon pairing grants one - null if it doesn't, same as Mitigation if it missed makes no sense to check (a specialist bonus hit never misses on its own, it rides along with the main hit already landing).</summary>
         public DamageMitigationBreakdown BonusMitigation { get; set; }
+
+        /// <summary>The move's own second damage component (Move.SecondaryBaseDamage, e.g. Ice Spike's Sharp), if it has one.</summary>
+        public DamageMitigationBreakdown SecondaryMitigation { get; set; }
     }
 
     /// <summary>
@@ -293,6 +296,20 @@ namespace SagesOfOzvaram.Combat
                 outcome.Damage += bonusDamage;
             }
 
+            // A move's own second damage component (e.g. Ice Spike: Frost main hit + a little
+            // Sharp) - mitigated separately by its own type, crits like the main hit.
+            if (move.HasSecondaryDamage && target.IsAlive)
+            {
+                int secondary = move.GetSecondaryDamage(attacker);
+                if (crit)
+                    secondary = (int)Math.Round(secondary * move.CritMultiplier);
+                if (secondary > 0)
+                {
+                    outcome.SecondaryMitigation = target.TakeDamage(secondary, move.SecondaryDamageType, attacker);
+                    outcome.Damage += secondary;
+                }
+            }
+
             // Aggro System (reworked, on request): taking damage raises the target's aggro
             // toward the attacker (banded by % of the target's own max HP - see
             // BaseUnit.GetDamageAggroBand), and dealing damage symmetrically lowers the
@@ -317,12 +334,18 @@ namespace SagesOfOzvaram.Combat
 
             // A status the target currently can't receive (e.g. Burning on a Wet unit) doesn't
             // land at all - no log line, no placement aggro.
-            string inflictedFamily = move.InflictsStatusEffect == "Weak Burning" ? StatusEffect.BurningFamily : move.InflictsStatusEffect;
-            if (move.InflictsStatusEffect != null && !target.IsFamilyBlocked(inflictedFamily)
-                && Rng.NextDouble() < move.GetStatusEffectChance(attacker, target))
+            // Each status is rolled independently: the main one, then SecondaryStatusEffect.
+            foreach (var (status, chance) in new[] { (move.InflictsStatusEffect, move.StatusEffectChance), (move.SecondaryStatusEffect, move.SecondaryStatusEffectChance) })
             {
-                InflictMoveStatusEffect(attacker, target, move);
-                outcome.StatusApplied = move.InflictsStatusEffect;
+                if (status == null || !target.IsAlive)
+                    continue;
+                string inflictedFamily = StatusEffect.TryParseTieredName(status, out _, out var tieredFamily) ? tieredFamily : status;
+                if (target.IsFamilyBlocked(inflictedFamily)
+                    || Rng.NextDouble() >= Move.GetStatusEffectChance(attacker, target, status, chance))
+                    continue;
+
+                InflictMoveStatusEffect(attacker, target, move, status);
+                outcome.StatusApplied = outcome.StatusApplied != null ? outcome.StatusApplied + ", " + status : status;
                 // Aggro System: placing an affliction reduces 1 aggro from the target (and
                 // generates 1 toward the attacker) - see ApplyAfflictionPlacementAggro.
                 target.ApplyAfflictionPlacementAggro(attacker);
@@ -343,9 +366,16 @@ namespace SagesOfOzvaram.Combat
             return outcome;
         }
 
-        private static void InflictMoveStatusEffect(BaseUnit attacker, BaseUnit target, Move move)
+        private static void InflictMoveStatusEffect(BaseUnit attacker, BaseUnit target, Move move, string status)
         {
-            switch (move.InflictsStatusEffect)
+            // Tiered Frostbite ("Weak Frostbite", "Moderate Frostbite", ...) - see StatusEffect.ApplyOrRefreshFrostbite.
+            if (StatusEffect.TryParseTieredName(status, out var frostRank, out var frostFamily) && frostFamily == StatusEffect.FrostbiteFamily)
+            {
+                StatusEffect.ApplyOrRefreshFrostbite(target, frostRank, move.StatusDurationTurns, attacker);
+                return;
+            }
+
+            switch (status)
             {
                 case "Snared":
                     // Take the longer of this and any Snare already active, same reasoning as

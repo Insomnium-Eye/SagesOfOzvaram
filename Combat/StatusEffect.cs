@@ -162,6 +162,111 @@ namespace SagesOfOzvaram.Combat
             });
         }
 
+        // ------------------------------------------------------------ Frostbite
+
+        /// <summary>Family name shared by every Frostbite tier ("Weak Frostbite", ..., "Severe Frostbite").</summary>
+        public const string FrostbiteFamily = "Frostbite";
+
+        /// <summary>Frost damage Frostbite deals every time the victim spends AP, by StatusRank (index = (int)rank): Weak 2, Minor 3, Moderate 4, Major 5, Severe 6. Mitigated by RES like any Frost hit.</summary>
+        public static readonly int[] FrostbiteActionDamageByRank = { 2, 3, 4, 5, 6 };
+
+        public const float FrostbiteSpeedReductionPercent = 0.10f;
+        public const float FrostbiteAccuracyReductionPercent = 0.15f;
+        public const float FrostbiteEvasionReductionPercent = 0.15f;
+
+        /// <summary>
+        /// The one place Frostbite is put on a unit - spells/attacks (e.g. Ice Spike), and later
+        /// tiles or conditions, all go through here. An affliction that:
+        /// - deals Frost damage (FrostbiteActionDamageByRank) every time the victim spends AP
+        ///   (BaseUnit.SpendAP -> per-action damage);
+        /// - reduces Speed by 10% and Accuracy/Evasion by 15%;
+        /// - has its timer refreshed by any Frost damage the victim takes (BaseUnit.ReactToElementalDamage);
+        /// - drops one severity tier when the victim takes Fire damage - Weak is removed outright.
+        /// Already frostbitten: keeps the stronger tier, and the timer becomes the longer of
+        /// what's left and `durationTurns`.
+        /// </summary>
+        public static void ApplyOrRefreshFrostbite(BaseUnit target, StatusRank rank, int durationTurns, BaseUnit source)
+        {
+            if (target.IsFamilyBlocked(FrostbiteFamily))
+                return;
+
+            var existing = target.GetStatusEffectByFamily(FrostbiteFamily);
+            if (existing != null)
+            {
+                if (existing.Rank.HasValue && rank > existing.Rank.Value)
+                    existing.SetFrostbiteRank(rank);
+                existing.TurnsRemaining = System.Math.Max(existing.TurnsRemaining, durationTurns);
+                existing.RefreshDurationTurns = System.Math.Max(existing.RefreshDurationTurns, durationTurns);
+                if (source != null)
+                    existing.Source = source;
+                return;
+            }
+
+            var frostbite = new StatusEffect
+            {
+                Family = FrostbiteFamily,
+                Type = StatusEffectType.Affliction,
+                TurnsRemaining = durationTurns,
+                RefreshDurationTurns = durationTurns,
+                PerActionDamageType = DamageType.Frost,
+                SpeedReductionPercent = FrostbiteSpeedReductionPercent,
+                AccuracyReductionPercent = FrostbiteAccuracyReductionPercent,
+                EvasionReductionPercent = FrostbiteEvasionReductionPercent,
+                Source = source,
+            };
+            frostbite.SetFrostbiteRank(rank);
+            target.ApplyStatusEffect(frostbite);
+        }
+
+        private void SetFrostbiteRank(StatusRank rank)
+        {
+            Rank = rank;
+            Name = $"{rank} {FrostbiteFamily}";
+            DamageFlatPerAction = FrostbiteActionDamageByRank[(int)rank];
+        }
+
+        /// <summary>Fire damage on a frostbitten unit: one tier down, or removed entirely if Weak. Returns true if anything changed.</summary>
+        public static bool WeakenFrostbite(BaseUnit target)
+        {
+            var existing = target.GetStatusEffectByFamily(FrostbiteFamily);
+            if (existing == null)
+                return false;
+            if (!existing.Rank.HasValue || existing.Rank.Value == StatusRank.Weak)
+                target.RemoveStatusEffect(existing.Name);
+            else
+                existing.SetFrostbiteRank(existing.Rank.Value - 1);
+            return true;
+        }
+
+        /// <summary>
+        /// Parses a tiered status name a Move inflicts ("Weak Frostbite", "Moderate Burning", ...)
+        /// into its rank and family. Returns false for a plain, untiered name.
+        /// </summary>
+        public static bool TryParseTieredName(string name, out StatusRank rank, out string family)
+        {
+            rank = StatusRank.Weak;
+            family = null;
+            if (string.IsNullOrEmpty(name))
+                return false;
+            int space = name.IndexOf(' ');
+            if (space <= 0 || !System.Enum.TryParse(name.Substring(0, space), out rank))
+                return false;
+            family = name.Substring(space + 1);
+            return true;
+        }
+
+        /// <summary>Flat damage dealt every time the affected unit spends AP (e.g. Frostbite), as PerActionDamageType, mitigated normally. 0 = none.</summary>
+        public int DamageFlatPerAction;
+
+        /// <summary>Damage type for DamageFlatPerAction.</summary>
+        public DamageType PerActionDamageType = DamageType.Frost;
+
+        /// <summary>The duration a refresh resets this effect to (e.g. Frostbite on taking Frost damage) - set from the source that applied it.</summary>
+        public int RefreshDurationTurns;
+
+        /// <summary>% Speed reduction while active (e.g. Frostbite's 10%), 0-1. Strongest wins, then stacks multiplicatively with Slowed - see BaseUnit.EffectiveSpeed.</summary>
+        public float SpeedReductionPercent;
+
         /// <summary>Groups every tier of one escalating effect under a single name (e.g. "Burning" for "Weak Burning"/"Minor Burning"/...) - null for a normal effect, which is its own family (see EffectiveFamily). BaseUnit.ApplyStatusEffect replaces by family, so a unit never holds two tiers of the same effect at once.</summary>
         public string Family;
 

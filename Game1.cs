@@ -657,6 +657,12 @@ namespace SagesOfOzvaram
             _console.SummonCallback = DevSummonCommand;
             _console.WeatherCallback = DevWeatherCommand;
 
+            // Status reactions raised from inside BaseUnit (static events - subscribed once here,
+            // not per mode, so they never double up): Frostbite's per-action Frost damage, and
+            // Fire easing/thawing Frostbite.
+            BaseUnit.PerActionStatusDamage += ShowTimedEffectDamage;
+            BaseUnit.ElementalStatusReaction += (unit, message) => ShowCombatMessage(message);
+
             // Actual typed characters for the console - KeyboardState (polled in
             // HandleConsoleInput) only reports WHICH keys are held, not what character a key
             // produces (layout/shift-dependent), so without this nothing ever appeared when
@@ -7092,6 +7098,21 @@ namespace SagesOfOzvaram
                     bonusLine += $" -> {bonusMit.FinalDamage} final damage";
                     lines.Add(bonusLine);
                 }
+
+                if (o.SecondaryMitigation != null)
+                {
+                    var secMit = o.SecondaryMitigation;
+                    string secLine = $"    [dmg calc] vs {o.Target.Name}, {move.SecondaryDamageType} component ({move.SecondaryBaseDamage} base + {move.SecondaryStrengthScaling:0.##}/STR{(o.Crit ? $", crit x{move.CritMultiplier:0.##}" : "")}): {secMit.InputDamage}";
+                    if (secMit.VulnerabilityPercent > 0f)
+                        secLine += $" -> +{secMit.VulnerabilityPercent:P0} racial vulnerability";
+                    if (secMit.StatusTypeModifierSource != null)
+                        secLine += $" -> {(secMit.StatusTypeModifierPercent >= 0f ? "+" : "")}{secMit.StatusTypeModifierPercent:P0} {secMit.StatusTypeModifierSource}";
+                    secLine += $" -> {(secMit.IsPhysical ? "DEF" : "RES")} {secMit.MitigationPercent:0.#}% mitigation";
+                    if (secMit.MarkedBonusPercent > 0f)
+                        secLine += $" -> +{secMit.MarkedBonusPercent:P0} Marked";
+                    secLine += $" -> {secMit.FinalDamage} final damage";
+                    lines.Add(secLine);
+                }
             }
             return lines;
         }
@@ -8546,12 +8567,15 @@ namespace SagesOfOzvaram
                 ? "Crit: 100% (backstab)"
                 : $"Crit: {_pendingMove.CritChance * 100f:0}%";
 
-            string damageTypeLabel = _pendingMove.DamageType.IsPhysical() ? "Physical" : "Magical";
+            string damageTypeLabel = _pendingMove.DamageType.IsPhysical() ? "Physical" : $"Magical - {_pendingMove.DamageType}";
+            string damageLine = $"Damage: {damage} ({damageTypeLabel})";
+            if (_pendingMove.HasSecondaryDamage)
+                damageLine += $" + {_pendingMove.GetSecondaryDamage(_playerUnit)} ({(_pendingMove.SecondaryDamageType.IsPhysical() ? "Physical" : "Magical")} - {_pendingMove.SecondaryDamageType})";
 
             var lines = new List<string>
             {
                 $"Target: {target.Name}",
-                $"Damage: {damage} ({damageTypeLabel})",
+                damageLine,
                 $"Hit: {hitChance * 100f:0}%",
                 critLine,
             };
@@ -8560,6 +8584,12 @@ namespace SagesOfOzvaram
             {
                 float statusChance = _pendingMove.GetStatusEffectChance(_playerUnit, target) * 100f;
                 lines.Add($"{_pendingMove.InflictsStatusEffect}: {statusChance:0}%");
+            }
+
+            if (_pendingMove.SecondaryStatusEffect != null)
+            {
+                float secondaryChance = Move.GetStatusEffectChance(_playerUnit, target, _pendingMove.SecondaryStatusEffect, _pendingMove.SecondaryStatusEffectChance) * 100f;
+                lines.Add($"{_pendingMove.SecondaryStatusEffect}: {secondaryChance:0}%");
             }
 
             if (_pendingMove.CanInflictKnockdown)
@@ -8821,6 +8851,8 @@ namespace SagesOfOzvaram
             if (effect.HealPercentMaxHPPerTurn > 0f) parts.Add($"heals {effect.HealPercentMaxHPPerTurn * 100f:0}% max HP/turn");
             if (effect.DamagePercentMaxHPPerTick > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerTick * 100f:0}% HP/turn");
             if (effect.DamagePercentMaxHPPerAction > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerAction * 100f:0}% HP/action");
+            if (effect.DamageFlatPerAction > 0) parts.Add($"{effect.DamageFlatPerAction} {effect.PerActionDamageType} dmg per action");
+            if (effect.SpeedReductionPercent > 0f) parts.Add($"-{effect.SpeedReductionPercent * 100f:0}% Speed");
             if (effect.DamageTakenPercentBonus > 0f) parts.Add($"+{effect.DamageTakenPercentBonus * 100f:0}% dmg taken");
             if (effect.InvisibilityRevealRange > 0) parts.Add($"hidden beyond {effect.InvisibilityRevealRange} tiles");
             if (effect.SilhouetteExtraRangeOverride > 0) parts.Add($"Silhouette Zone widened to {effect.SilhouetteExtraRangeOverride} tiles past vision");

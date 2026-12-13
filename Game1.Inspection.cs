@@ -407,6 +407,8 @@ namespace SagesOfOzvaram
             line.Add($"  {cost}", RichColors.Muted);
             if (IsDamagingMove(move))
                 line.Add("  ").Add(move.DamageType.ToString(), DamageTypeColor(move.DamageType), DamageTypeTooltip(move.DamageType, null));
+            if (move.HasSecondaryDamage)
+                line.Add(" + ", RichColors.Muted).Add(move.SecondaryDamageType.ToString(), DamageTypeColor(move.SecondaryDamageType), DamageTypeTooltip(move.SecondaryDamageType, null));
             return line;
         }
 
@@ -460,6 +462,8 @@ namespace SagesOfOzvaram
 
         private static string GetStatusEffectDescription(StatusEffect effect)
         {
+            if (effect.EffectiveFamily == StatusEffect.FrostbiteFamily)
+                return "Frozen flesh. Every action (any AP spent) deals Frost damage, and the cold slows the body and dulls the senses. Frost damage refreshes it; Fire damage eases it by one severity, and thaws Weak Frostbite completely.";
             if (effect.EffectiveFamily == StatusEffect.BurningFamily)
                 return "On fire. Takes damage at the end of each of its own turns. The fire worsens every few turns and can spread to adjacent units.";
             return effect.Name switch
@@ -558,6 +562,10 @@ namespace SagesOfOzvaram
                 int damage = move.GetDamage(unit, null, weapon);
                 string scaling = move.IntelligenceDivisor > 0f ? " (scales with INT)" : move.StrengthDivisor > 0f ? " (scales with STR)" : "";
                 tip.Line(new RichLine().Add("Damage: ", RichColors.Muted).Add($"{damage} ").Add(move.DamageType.ToString(), DamageTypeColor(move.DamageType)).Add(scaling, RichColors.Muted));
+                if (move.HasSecondaryDamage)
+                    tip.Line(new RichLine().Add("  + ", RichColors.Muted).Add($"{move.GetSecondaryDamage(unit)} ")
+                        .Add(move.SecondaryDamageType.ToString(), DamageTypeColor(move.SecondaryDamageType))
+                        .Add($" ({move.SecondaryBaseDamage} + {move.SecondaryStrengthScaling:0.##} per STR)", RichColors.Muted));
                 tip.Line(new RichLine().Add("Accuracy: ", RichColors.Muted).Add($"{move.GetHitChance(unit, null, weapon) * 100f:0}% before the target's EVA"));
                 if (move.CritChance > 0f)
                     tip.Line(new RichLine().Add("Critical: ", RichColors.Muted).Add($"{move.CritChance * 100f:0}% chance, x{move.CritMultiplier:0.##} damage"));
@@ -567,6 +575,8 @@ namespace SagesOfOzvaram
                 string duration = move.StatusDurationTurns > 0 ? $" for {move.StatusDurationTurns} turns" : "";
                 tip.Modifier($"{move.StatusEffectChance * 100f:0}% chance to inflict {move.InflictsStatusEffect}{duration}", null);
             }
+            if (move.SecondaryStatusEffect != null)
+                tip.Modifier($"{move.SecondaryStatusEffectChance * 100f:0}% chance to inflict {move.SecondaryStatusEffect}", null);
             if (move.HealFlat > 0) tip.Modifier($"Heals {move.HealFlat} HP", true);
             if (move.HealPercentMaxHP > 0f) tip.Modifier($"Heals {move.HealPercentMaxHP * 100f:0}% max HP", true);
             if (move.GrantedAP > 0) tip.Modifier($"Grants {move.GrantedAP} AP", true);
@@ -596,8 +606,8 @@ namespace SagesOfOzvaram
             DamageType.Light => "Holy, radiant power.",
             DamageType.Electric => "Lightning and shock. Deals +50% damage to Wet targets.",
             DamageType.Poison => "Toxins and venom.",
-            DamageType.Frost => "Biting cold.",
-            DamageType.Fire => "Flames and heat. Deals -30% damage to Wet targets and can't make them burn.",
+            DamageType.Frost => "Biting cold. Refreshes Frostbite on a target that has it.",
+            DamageType.Fire => "Flames and heat. Deals -30% damage to Wet targets and can't make them burn. Eases Frostbite by one severity.",
             DamageType.Water => "Water magic. Water douses fire.",
             _ => "",
         };

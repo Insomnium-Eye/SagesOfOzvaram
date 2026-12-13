@@ -66,9 +66,21 @@ namespace SagesOfOzvaram.Units
         private int StatusSpeedBonus => StatusEffects.Sum(e => e.SpeedBonus);
 
         /// <summary>Speed plus any active buff, after any active Slowed reduction - this is what actually drives turn order and TilesPerAP.</summary>
-        public int EffectiveSpeed => SpeedReductionTurnsRemaining > 0
-            ? (int)Math.Round((Speed + StatusSpeedBonus) * (1f - SpeedReductionPercent))
-            : Speed + StatusSpeedBonus;
+        public int EffectiveSpeed
+        {
+            get
+            {
+                float speed = Speed + StatusSpeedBonus;
+                if (SpeedReductionTurnsRemaining > 0)
+                    speed *= 1f - SpeedReductionPercent;
+                // Status-based % reductions (e.g. Frostbite -10%) - strongest wins, same rule as
+                // AccuracyReductionPercent/EvasionReductionPercent.
+                float statusReduction = StatusEffects.Count > 0 ? StatusEffects.Max(e => e.SpeedReductionPercent) : 0f;
+                if (statusReduction > 0f)
+                    speed *= 1f - statusReduction;
+                return (int)Math.Round(speed);
+            }
+        }
 
         /// <summary>Apply a Slowed effect: takes the stronger of any existing reduction% and the longer of any existing duration, rather than either shortening or weakening one already active.</summary>
         public void ApplySpeedReduction(float percent, int turns)
@@ -733,6 +745,62 @@ namespace SagesOfOzvaram.Units
         {
             foreach (var effect in StatusEffects.Where(e => e.DamagePercentMaxHPPerAction > 0f).ToList())
                 ApplyTrueDamage((int)Math.Round(EffectiveMaxHP * effect.DamagePercentMaxHPPerAction));
+
+            // Flat, typed per-action damage (e.g. Frostbite's Frost damage), mitigated normally.
+            // Its own tick never counts as "taking Frost damage" for refresh purposes, or
+            // Frostbite would renew itself every time it hurt.
+            foreach (var effect in StatusEffects.Where(e => e.DamageFlatPerAction > 0).ToList())
+            {
+                if (!IsAlive)
+                    break;
+                _suppressElementalReactions = true;
+                try
+                {
+                    var result = TakeDamage(effect.DamageFlatPerAction, effect.PerActionDamageType, effect.Source);
+                    PerActionStatusDamage?.Invoke(this, effect, result.FinalDamage);
+                }
+                finally
+                {
+                    _suppressElementalReactions = false;
+                }
+            }
+        }
+
+        /// <summary>Raised when a per-action status (e.g. Frostbite) damages a unit: (unit, effect, final damage). Game1 shows the damage number/message.</summary>
+        public static event Action<BaseUnit, StatusEffect, int> PerActionStatusDamage;
+
+        /// <summary>Raised when taking elemental damage changes a status: (unit, message), e.g. Fire easing Frostbite.</summary>
+        public static event Action<BaseUnit, string> ElementalStatusReaction;
+
+        private bool _suppressElementalReactions;
+
+        /// <summary>
+        /// Status reactions to the TYPE of damage just taken (any source: attacks, tiles,
+        /// traps): Frost refreshes Frostbite's timer back to what its source set; Fire eases
+        /// Frostbite by one tier (Weak is removed).
+        /// </summary>
+        private void ReactToElementalDamage(DamageType damageType)
+        {
+            if (_suppressElementalReactions || !IsAlive)
+                return;
+
+            var frostbite = GetStatusEffectByFamily(StatusEffect.FrostbiteFamily);
+            if (frostbite == null)
+                return;
+
+            if (damageType == DamageType.Frost)
+            {
+                frostbite.TurnsRemaining = Math.Max(frostbite.TurnsRemaining, frostbite.RefreshDurationTurns);
+            }
+            else if (damageType == DamageType.Fire)
+            {
+                string before = frostbite.Name;
+                StatusEffect.WeakenFrostbite(this);
+                var after = GetStatusEffectByFamily(StatusEffect.FrostbiteFamily);
+                ElementalStatusReaction?.Invoke(this, after == null
+                    ? $"The heat thaws {Name}'s {before}!"
+                    : $"The heat eases {Name}'s {before} to {after.Name}.");
+            }
         }
 
         // Mana Points - unlike AP (full refill), MP regenerates a flat amount per turn, tiered
@@ -1214,6 +1282,7 @@ namespace SagesOfOzvaram.Units
 
             breakdown.FinalDamage = (int)Math.Round(mitigated);
             ApplyRawDamage(breakdown.FinalDamage);
+            ReactToElementalDamage(damageType);
 
             // A guaranteed racial reaction to being hit by a specific DamageType (e.g. Roachlin +
             // Light) - unconditional, no roll, independent of whatever InflictsStatusEffect the

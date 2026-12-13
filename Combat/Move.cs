@@ -14,6 +14,24 @@ namespace SagesOfOzvaram.Combat
     public class Move
     {
         public string Name { get; }
+
+        /// <summary>
+        /// A second, separately-mitigated damage component dealt alongside the main hit (e.g. Ice
+        /// Spike: moderate Frost + a little Sharp). 0 = none. Amount = SecondaryBaseDamage +
+        /// attacker STR x SecondaryStrengthScaling (rounded), multiplied by a crit like the main hit.
+        /// </summary>
+        public int SecondaryBaseDamage { get; }
+        public DamageType SecondaryDamageType { get; }
+        public float SecondaryStrengthScaling { get; }
+
+        /// <summary>A second status rolled independently of InflictsStatusEffect (e.g. Ice Spike: 5% Bleeding). Null = none.</summary>
+        public string SecondaryStatusEffect { get; }
+        public float SecondaryStatusEffectChance { get; }
+
+        public bool HasSecondaryDamage => SecondaryBaseDamage > 0 || SecondaryStrengthScaling > 0f;
+
+        public int GetSecondaryDamage(BaseUnit attacker) =>
+            HasSecondaryDamage ? (int)Math.Round(SecondaryBaseDamage + attacker.EffectiveStrength * SecondaryStrengthScaling) : 0;
         public string Description { get; }
         public int APCost { get; }
         public int MPCost { get; }
@@ -158,9 +176,16 @@ namespace SagesOfOzvaram.Combat
                     int strengthBuff = 0, int accuracyBuff = 0, int defenseBuff = 0, int resistanceBuff = 0, int intelligenceBuff = 0,
                     int invisibilityRevealRange = 0, bool isBeastBond = false, int speedBuff = 0,
                     int hitsRadius = 0, float weaponDamagePercent = 0f, int silhouetteExtraRangeOverride = 0,
-                    bool grantsGuaranteedNextAttack = false, int hitsRadiusAroundSelf = 0, bool ignitesGrassInRadius = false, bool? requiresTarget = null)
+                    bool grantsGuaranteedNextAttack = false, int hitsRadiusAroundSelf = 0, bool ignitesGrassInRadius = false, bool? requiresTarget = null,
+                    int secondaryBaseDamage = 0, DamageType secondaryDamageType = DamageType.Sharp, float secondaryStrengthScaling = 0f,
+                    string secondaryStatusEffect = null, float secondaryStatusEffectChance = 0f)
         {
             Name = name;
+            SecondaryBaseDamage = secondaryBaseDamage;
+            SecondaryDamageType = secondaryDamageType;
+            SecondaryStrengthScaling = secondaryStrengthScaling;
+            SecondaryStatusEffect = secondaryStatusEffect;
+            SecondaryStatusEffectChance = secondaryStatusEffectChance;
             Description = description;
             APCost = apCost;
             MPCost = mpCost;
@@ -261,7 +286,9 @@ namespace SagesOfOzvaram.Combat
                 IsMultiShot, RequiredWeaponTypes, HitsLine,
                 StrengthBuff, AccuracyBuff, DefenseBuff, ResistanceBuff, IntelligenceBuff,
                 InvisibilityRevealRange, IsBeastBond, SpeedBuff,
-                HitsRadius, WeaponDamagePercent, SilhouetteExtraRangeOverride, GrantsGuaranteedNextAttack, HitsRadiusAroundSelf, IgnitesGrassInRadius, RequiresTarget);
+                HitsRadius, WeaponDamagePercent, SilhouetteExtraRangeOverride, GrantsGuaranteedNextAttack, HitsRadiusAroundSelf, IgnitesGrassInRadius, RequiresTarget,
+                SecondaryBaseDamage, SecondaryDamageType, SecondaryStrengthScaling,
+                SecondaryStatusEffect, SecondaryStatusEffectChance);
         }
 
         /// <summary>
@@ -420,12 +447,16 @@ namespace SagesOfOzvaram.Combat
         /// beats the attacker's Strength - tough enough armor/hide shrugs off a hit that would
         /// otherwise draw blood. Doesn't affect other statuses (e.g. Stunned).
         /// </summary>
-        public float GetStatusEffectChance(BaseUnit attacker, BaseUnit target)
+        public float GetStatusEffectChance(BaseUnit attacker, BaseUnit target) =>
+            GetStatusEffectChance(attacker, target, InflictsStatusEffect, StatusEffectChance);
+
+        /// <summary>Same rule for any status this move rolls (main or SecondaryStatusEffect).</summary>
+        public static float GetStatusEffectChance(BaseUnit attacker, BaseUnit target, string status, float baseChance)
         {
-            if (InflictsStatusEffect == "Bleeding" && target.TotalDefense > attacker.EffectiveStrength)
+            if (status == "Bleeding" && target.TotalDefense > attacker.EffectiveStrength)
                 return 0f;
 
-            return StatusEffectChance;
+            return baseChance;
         }
 
         /// <summary>
