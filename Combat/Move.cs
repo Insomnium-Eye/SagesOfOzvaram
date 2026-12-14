@@ -28,6 +28,17 @@ namespace SagesOfOzvaram.Combat
         public string SecondaryStatusEffect { get; }
         public float SecondaryStatusEffectChance { get; }
 
+        /// <summary>Chain (e.g. Chain Lightning): after hitting the primary target, rolls ChainJumpsMin..ChainJumpsMax jumps; each jumps to a random unhit unit within ChainRange tiles of the LAST unit struck. 0 = doesn't chain. See AttackResolver.ResolveChain.</summary>
+        public int ChainJumpsMin { get; }
+        public int ChainJumpsMax { get; }
+        public int ChainRange { get; }
+        /// <summary>Damage multiplier for every chained (non-primary) hit, e.g. 0.6 = 60%.</summary>
+        public float ChainDamageMultiplier { get; }
+        public bool Chains => ChainJumpsMax > 0;
+
+        /// <summary>Unavoidable: this move's hits ignore Accuracy and Evasion entirely and always land. Chain jumps are always Unavoidable, even when the primary hit isn't.</summary>
+        public bool Unavoidable { get; }
+
         public bool HasSecondaryDamage => SecondaryBaseDamage > 0 || SecondaryStrengthScaling > 0f;
 
         public int GetSecondaryDamage(BaseUnit attacker) =>
@@ -178,9 +189,16 @@ namespace SagesOfOzvaram.Combat
                     int hitsRadius = 0, float weaponDamagePercent = 0f, int silhouetteExtraRangeOverride = 0,
                     bool grantsGuaranteedNextAttack = false, int hitsRadiusAroundSelf = 0, bool ignitesGrassInRadius = false, bool? requiresTarget = null,
                     int secondaryBaseDamage = 0, DamageType secondaryDamageType = DamageType.Sharp, float secondaryStrengthScaling = 0f,
-                    string secondaryStatusEffect = null, float secondaryStatusEffectChance = 0f)
+                    string secondaryStatusEffect = null, float secondaryStatusEffectChance = 0f,
+                    int chainJumpsMin = 0, int chainJumpsMax = 0, int chainRange = 0, float chainDamageMultiplier = 1f,
+                    bool unavoidable = false)
         {
             Name = name;
+            Unavoidable = unavoidable;
+            ChainJumpsMin = chainJumpsMin;
+            ChainJumpsMax = chainJumpsMax;
+            ChainRange = chainRange;
+            ChainDamageMultiplier = chainDamageMultiplier;
             SecondaryBaseDamage = secondaryBaseDamage;
             SecondaryDamageType = secondaryDamageType;
             SecondaryStrengthScaling = secondaryStrengthScaling;
@@ -288,7 +306,9 @@ namespace SagesOfOzvaram.Combat
                 InvisibilityRevealRange, IsBeastBond, SpeedBuff,
                 HitsRadius, WeaponDamagePercent, SilhouetteExtraRangeOverride, GrantsGuaranteedNextAttack, HitsRadiusAroundSelf, IgnitesGrassInRadius, RequiresTarget,
                 SecondaryBaseDamage, SecondaryDamageType, SecondaryStrengthScaling,
-                SecondaryStatusEffect, SecondaryStatusEffectChance);
+                SecondaryStatusEffect, SecondaryStatusEffectChance,
+                ChainJumpsMin, ChainJumpsMax, ChainRange, ChainDamageMultiplier,
+                Unavoidable);
         }
 
         /// <summary>
@@ -442,21 +462,41 @@ namespace SagesOfOzvaram.Combat
         }
 
         /// <summary>
-        /// Chance (0-1) this hit's InflictsStatusEffect actually lands: StatusEffectChance
-        /// normally, but Bleeding specifically is blocked outright (0%) if the target's Defense
-        /// beats the attacker's Strength - tough enough armor/hide shrugs off a hit that would
-        /// otherwise draw blood. Doesn't affect other statuses (e.g. Stunned).
+        /// Stat difference that doubles (or halves) the odds of an affliction landing - see
+        /// GetStatusEffectChance. Lower = stats matter more.
         /// </summary>
+        public const float AfflictionOddsDoublingPoints = 10f;
+
+        /// <summary>Chance (0-1) this hit's main InflictsStatusEffect lands on target - see the static overload.</summary>
         public float GetStatusEffectChance(BaseUnit attacker, BaseUnit target) =>
-            GetStatusEffectChance(attacker, target, InflictsStatusEffect, StatusEffectChance);
+            GetStatusEffectChance(attacker, target, StatusEffectChance, DamageType);
 
-        /// <summary>Same rule for any status this move rolls (main or SecondaryStatusEffect).</summary>
-        public static float GetStatusEffectChance(BaseUnit attacker, BaseUnit target, string status, float baseChance)
+        /// <summary>Chance (0-1) this hit's SecondaryStatusEffect lands, scaled by the secondary damage type's stats.</summary>
+        public float GetSecondaryStatusEffectChance(BaseUnit attacker, BaseUnit target) =>
+            GetStatusEffectChance(attacker, target, SecondaryStatusEffectChance, SecondaryDamageType);
+
+        /// <summary>
+        /// Chance (0-1) an affliction from a unit's attack/spell lands. The base chance is
+        /// converted to odds and scaled by the attacker's power vs the target's resistance:
+        ///   odds' = odds * 2^((power - resist) / AfflictionOddsDoublingPoints)
+        /// where power/resist are STR vs DEF for a physical source type (Sharp/Blunt) and
+        /// INT vs RES for everything else. Equal stats leave the base chance unchanged. The
+        /// odds form keeps the result inside (0, 1) without a hard cap. A base chance of
+        /// 100% (guaranteed) or 0% is returned untouched. Afflictions from tiles/weather/
+        /// objects don't come through here - see StatusEffect.GetTileAfflictionChance.
+        /// </summary>
+        public static float GetStatusEffectChance(BaseUnit attacker, BaseUnit target, float baseChance, DamageType sourceType)
         {
-            if (status == "Bleeding" && target.TotalDefense > attacker.EffectiveStrength)
-                return 0f;
+            if (baseChance >= 1f || baseChance <= 0f || attacker == null || target == null)
+                return baseChance;
 
-            return baseChance;
+            bool physical = sourceType.IsPhysical();
+            int power = physical ? attacker.EffectiveStrength : attacker.EffectiveIntelligence;
+            int resist = physical ? target.TotalDefense : target.TotalResistance;
+
+            double odds = baseChance / (1.0 - baseChance);
+            odds *= Math.Pow(2.0, (power - resist) / AfflictionOddsDoublingPoints);
+            return (float)(odds / (1.0 + odds));
         }
 
         /// <summary>

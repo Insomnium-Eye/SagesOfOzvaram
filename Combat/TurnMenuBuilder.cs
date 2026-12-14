@@ -102,7 +102,7 @@ namespace SagesOfOzvaram.Combat
             // single top-level option rather than its own submenu, since there's only one kind
             // of Action right now - see BaseUnit.PickUpAPCost/Game1.ExecutePickUp.
             var unitHex = grid.WorldToHex(unit.Position);
-            bool canPickUp = unit.CurrentAP >= BaseUnit.PickUpAPCost && droppedItems.Any(d =>
+            bool canPickUp = unit.CanPickUpItems && unit.CurrentAP >= BaseUnit.PickUpAPCost && droppedItems.Any(d =>
                 grid.GetDistance(unitHex.col, unitHex.row, grid.WorldToHex(d.Position).col, grid.WorldToHex(d.Position).row) <= 1
                 && d.Item is ConsumableItem consumable && unit.CanCarryConsumable(consumable));
             if (canPickUp)

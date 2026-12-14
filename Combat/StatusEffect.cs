@@ -162,6 +162,19 @@ namespace SagesOfOzvaram.Combat
             });
         }
 
+        /// <summary>Hard floor/ceiling for a rolled tile affliction (e.g. fire catching a unit next to flames).</summary>
+        public const float TileAfflictionChanceMin = 0.05f;
+        public const float TileAfflictionChanceMax = 0.95f;
+
+        /// <summary>
+        /// Chance (0-1) an affliction from a tile/object lands: a FLAT value that ignores the
+        /// victim's DEF/RES (and there's no caster INT/STR), clamped to 5-95% for rolled
+        /// chances. Guaranteed (100%) and impossible (0%) effects aren't rolls and pass through.
+        /// </summary>
+        public static float GetTileAfflictionChance(float baseChance) =>
+            baseChance >= 1f || baseChance <= 0f ? baseChance
+                : System.Math.Clamp(baseChance, TileAfflictionChanceMin, TileAfflictionChanceMax);
+
         // ------------------------------------------------------------ Frostbite
 
         /// <summary>Family name shared by every Frostbite tier ("Weak Frostbite", ..., "Severe Frostbite").</summary>

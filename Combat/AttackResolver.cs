@@ -21,6 +21,9 @@ namespace SagesOfOzvaram.Combat
         public int KnockbackTiles { get; set; }    // tiles actually travelled (may be less than the move's max if blocked)
         public bool TargetFainted { get; set; }
 
+        /// <summary>True if this hit came from a chain jump (Chain Lightning) rather than the primary target.</summary>
+        public bool Chained { get; set; }
+
         /// <summary>Whoever got credited with a level-up from this hit (see ResolveAgainst's kill check) - null unless this hit actually killed a Wild-faction unit. Credited to the attacker's Owner if it has one (a summon's kill makes its summoner stronger, not the summon itself), otherwise the attacker directly.</summary>
         public BaseUnit LeveledUpUnit { get; set; }
 
@@ -101,6 +104,9 @@ namespace SagesOfOzvaram.Combat
             var outcomes = new List<AttackOutcome>();
             foreach (var target in targets)
                 outcomes.Add(ResolveAgainst(attacker, target, move, sourceWeapon, grid, map, unitsSnapshot));
+
+            if (move.Chains && outcomes.Count == 1 && outcomes[0].Hit)
+                outcomes.AddRange(ResolveChain(attacker, outcomes[0].Target, move, sourceWeapon, grid, map, unitsSnapshot));
 
             // Throw Dagger etc. - consume the weapon AFTER it's done its job this use.
             if (move.ConsumesWeapon && sourceWeapon != null)
@@ -235,9 +241,44 @@ namespace SagesOfOzvaram.Combat
             return allUnits.Where(u => u != attacker && u.IsAlive && coneHexes.Contains(grid.WorldToHex(u.Position))).ToList();
         }
 
-        private static AttackOutcome ResolveAgainst(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
+        /// <summary>
+        /// Chain Lightning's jumps: rolls ChainJumpsMin..ChainJumpsMax, then each jump strikes a
+        /// random living unit (any team, never the attacker, never one already struck) within
+        /// ChainRange tiles of the last unit struck, at ChainDamageMultiplier damage. Every jump
+        /// is Unavoidable (always hits, ignoring ACC/EVA) but rolls its own crit/status. Stops
+        /// early only if no unit is in reach.
+        /// </summary>
+        private static List<AttackOutcome> ResolveChain(BaseUnit attacker, BaseUnit firstTarget, Move move, Weapon sourceWeapon,
             HexGrid grid, Map map, IList<BaseUnit> allUnits)
         {
+            var outcomes = new List<AttackOutcome>();
+            var struck = new HashSet<BaseUnit> { firstTarget };
+            var current = firstTarget;
+            int jumps = Rng.Next(move.ChainJumpsMin, move.ChainJumpsMax + 1);
+
+            for (int i = 0; i < jumps; i++)
+            {
+                var fromHex = grid.WorldToHex(current.Position);
+                var candidates = allUnits.Where(u => u != attacker && u.IsAlive && !struck.Contains(u)
+                        && grid.GetDistance(fromHex.col, fromHex.row, grid.WorldToHex(u.Position).col, grid.WorldToHex(u.Position).row) <= move.ChainRange)
+                    .ToList();
+                if (candidates.Count == 0)
+                    break;
+
+                var next = candidates[Rng.Next(candidates.Count)];
+                struck.Add(next);
+                var outcome = ResolveAgainst(attacker, next, move, sourceWeapon, grid, map, allUnits, move.ChainDamageMultiplier, unavoidable: true);
+                outcome.Chained = true;
+                outcomes.Add(outcome);
+                current = next;
+            }
+            return outcomes;
+        }
+
+        private static AttackOutcome ResolveAgainst(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
+            HexGrid grid, Map map, IList<BaseUnit> allUnits, float damageMultiplier = 1f, bool unavoidable = false)
+        {
+            unavoidable |= move.Unavoidable;
             var outcome = new AttackOutcome { Target = target };
             if (target == null || !target.IsAlive)
                 return outcome;
@@ -259,7 +300,8 @@ namespace SagesOfOzvaram.Combat
             if (guaranteedHitAndCrit)
                 attacker.RemoveStatusEffect(vitalShot.Name);
 
-            if (!guaranteedHitAndCrit)
+            // Unavoidable (e.g. Chain Lightning's arcs): always hits, ignoring ACC/EVA.
+            if (!guaranteedHitAndCrit && !unavoidable)
             {
                 float hitChance = move.GetHitChance(attacker, target, sourceWeapon, distanceTiles);
                 if (Rng.NextDouble() > hitChance)
@@ -281,6 +323,8 @@ namespace SagesOfOzvaram.Combat
             int damage = damageCalc.Total;
             if (crit)
                 damage = (int)Math.Round(damage * move.CritMultiplier);
+            if (damageMultiplier != 1f)
+                damage = Math.Max(1, (int)Math.Round(damage * damageMultiplier));
             outcome.Damage = damage;
             outcome.DamageCalc = damageCalc;
 
@@ -303,6 +347,8 @@ namespace SagesOfOzvaram.Combat
                 int secondary = move.GetSecondaryDamage(attacker);
                 if (crit)
                     secondary = (int)Math.Round(secondary * move.CritMultiplier);
+                if (damageMultiplier != 1f)
+                    secondary = (int)Math.Round(secondary * damageMultiplier);
                 if (secondary > 0)
                 {
                     outcome.SecondaryMitigation = target.TakeDamage(secondary, move.SecondaryDamageType, attacker);
@@ -335,13 +381,13 @@ namespace SagesOfOzvaram.Combat
             // A status the target currently can't receive (e.g. Burning on a Wet unit) doesn't
             // land at all - no log line, no placement aggro.
             // Each status is rolled independently: the main one, then SecondaryStatusEffect.
-            foreach (var (status, chance) in new[] { (move.InflictsStatusEffect, move.StatusEffectChance), (move.SecondaryStatusEffect, move.SecondaryStatusEffectChance) })
+            foreach (var (status, chance) in new[] { (move.InflictsStatusEffect, move.GetStatusEffectChance(attacker, target)), (move.SecondaryStatusEffect, move.GetSecondaryStatusEffectChance(attacker, target)) })
             {
                 if (status == null || !target.IsAlive)
                     continue;
                 string inflictedFamily = StatusEffect.TryParseTieredName(status, out _, out var tieredFamily) ? tieredFamily : status;
                 if (target.IsFamilyBlocked(inflictedFamily)
-                    || Rng.NextDouble() >= Move.GetStatusEffectChance(attacker, target, status, chance))
+                    || Rng.NextDouble() >= chance)
                     continue;
 
                 InflictMoveStatusEffect(attacker, target, move, status);

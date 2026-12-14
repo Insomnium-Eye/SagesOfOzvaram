@@ -11,6 +11,7 @@ namespace SagesOfOzvaram.Units.Summons
             : base("Dusk Roachlin Priest", maxHP: 18, speed: 5, race: Race.DuskRoachlinPriest, heroClass: HeroClass.None, rank: UnitRank.Normal, position)
         {
             Factions.Add(Faction.Wild);
+            ExtraTypes.Add("Roachlin"); // Roachlin type (its Race is its own creature id) - not a Beast; can still use item Actions
             SpriteAssetPath = "imgs/sprites/units/Pawn_Sprite_1"; // placeholder - no unique art yet
             Strength = 4;      // "Attack" on the card
             Intelligence = 11;

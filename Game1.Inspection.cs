@@ -566,25 +566,38 @@ namespace SagesOfOzvaram
                     tip.Line(new RichLine().Add("  + ", RichColors.Muted).Add($"{move.GetSecondaryDamage(unit)} ")
                         .Add(move.SecondaryDamageType.ToString(), DamageTypeColor(move.SecondaryDamageType))
                         .Add($" ({move.SecondaryBaseDamage} + {move.SecondaryStrengthScaling:0.##} per STR)", RichColors.Muted));
-                tip.Line(new RichLine().Add("Accuracy: ", RichColors.Muted).Add($"{move.GetHitChance(unit, null, weapon) * 100f:0}% before the target's EVA"));
+                if (move.Unavoidable)
+                    tip.Line(new RichLine().Add("Accuracy: ", RichColors.Muted).Add("Unavoidable", RichColors.Good, UnavoidableTooltip()));
+                else
+                    tip.Line(new RichLine().Add("Accuracy: ", RichColors.Muted).Add($"{move.GetHitChance(unit, null, weapon) * 100f:0}% before the target's EVA"));
                 if (move.CritChance > 0f)
                     tip.Line(new RichLine().Add("Critical: ", RichColors.Muted).Add($"{move.CritChance * 100f:0}% chance, x{move.CritMultiplier:0.##} damage"));
             }
             if (move.InflictsStatusEffect != null)
             {
                 string duration = move.StatusDurationTurns > 0 ? $" for {move.StatusDurationTurns} turns" : "";
-                tip.Modifier($"{move.StatusEffectChance * 100f:0}% chance to inflict {move.InflictsStatusEffect}{duration}", null);
+                tip.Modifier($"{move.StatusEffectChance * 100f:0}% chance to inflict {move.InflictsStatusEffect}{duration}{AfflictionScalingNote(move.StatusEffectChance, move.DamageType)}", null);
             }
             if (move.SecondaryStatusEffect != null)
-                tip.Modifier($"{move.SecondaryStatusEffectChance * 100f:0}% chance to inflict {move.SecondaryStatusEffect}", null);
+                tip.Modifier($"{move.SecondaryStatusEffectChance * 100f:0}% chance to inflict {move.SecondaryStatusEffect}{AfflictionScalingNote(move.SecondaryStatusEffectChance, move.SecondaryDamageType)}", null);
             if (move.HealFlat > 0) tip.Modifier($"Heals {move.HealFlat} HP", true);
             if (move.HealPercentMaxHP > 0f) tip.Modifier($"Heals {move.HealPercentMaxHP * 100f:0}% max HP", true);
             if (move.GrantedAP > 0) tip.Modifier($"Grants {move.GrantedAP} AP", true);
             if (move.KnockbackBase > 0) tip.Modifier($"Knocks the target back {move.KnockbackBase} tile{(move.KnockbackBase == 1 ? "" : "s")}", null);
             if (move.IgnitesGrassInRadius) tip.Modifier("Sets grass in the area alight", null);
+            if (move.Chains) tip.Modifier($"Chains {move.ChainJumpsMin}-{move.ChainJumpsMax} times to units within {move.ChainRange} tiles of the last hit, for {move.ChainDamageMultiplier * 100f:0}% damage (allies too). Arcs are Unavoidable", null);
             tip.Line($"From: {(weapon != null ? weapon.Name : unit.Race.DisplayName() + " (race)")}", RichColors.Muted);
             return tip;
         }
+
+        /// <summary>Suffix for a move's status chance: which stats scale it (see Move.GetStatusEffectChance).</summary>
+        private static string AfflictionScalingNote(float baseChance, DamageType sourceType) =>
+            baseChance >= 1f ? "" : sourceType.IsPhysical()
+                ? " (base; raised by your STR, lowered by target DEF)"
+                : " (base; raised by your INT, lowered by target RES)";
+
+        private static Tooltip UnavoidableTooltip() => new Tooltip("Unavoidable")
+            .Line("Always hits. Ignores the attacker's Accuracy and the target's Evasion entirely.", RichColors.Muted);
 
         private static Color DamageTypeColor(DamageType type) => type switch
         {
@@ -661,22 +674,22 @@ namespace SagesOfOzvaram
             .Line(new RichLine().Add("Max ", RichColors.Muted).Add(unit.MaxAP.ToString()));
 
         private Tooltip StrengthTooltip(BaseUnit unit) => StatTooltip("STR - Strength",
-            "Raises the damage of physical weapon attacks.", unit.Strength,
+            "Raises the damage of physical weapon attacks, and the chance that afflictions from physical hits (e.g. Bleeding) land.", unit.Strength,
             new[] { ($"race ({unit.Race.DisplayName()})", RaceCatalog.GetModifiers(unit.Race).StrengthBonus) }
                 .Concat(EffectContributions(unit, e => e.StrengthBonus)));
 
         private Tooltip IntelligenceTooltip(BaseUnit unit) => StatTooltip("INT - Intelligence",
-            "Raises the damage of spells and magical weapons.", unit.Intelligence,
+            "Raises the damage of spells and magical weapons, and the chance that afflictions from magical hits land.", unit.Intelligence,
             EffectContributions(unit, e => e.IntelligenceBonus));
 
         private Tooltip DefenseTooltip(BaseUnit unit) => StatTooltip("DEF - Defense",
-            "Reduces physical (Sharp and Blunt) damage taken, with diminishing returns.", unit.Defense,
+            "Reduces physical (Sharp and Blunt) damage taken, with diminishing returns, and the chance that afflictions from physical hits land.", unit.Defense,
             new[] { ($"race ({unit.Race.DisplayName()})", RaceCatalog.GetModifiers(unit.Race).DefenseBonus) }
                 .Concat(EffectContributions(unit, e => e.DefenseBonus)),
             $"Blocks {unit.EffectiveDefense:0}% of physical damage right now (including shields and Guard).");
 
         private Tooltip ResistanceTooltip(BaseUnit unit) => StatTooltip("RES - Resistance",
-            "Reduces non-physical damage taken (magic, elements, poison), with diminishing returns.", unit.Resistance,
+            "Reduces non-physical damage taken (magic, elements, poison), with diminishing returns, and the chance that afflictions from magical hits land.", unit.Resistance,
             new[] { ($"race ({unit.Race.DisplayName()})", RaceCatalog.GetModifiers(unit.Race).ResistanceBonus) }
                 .Concat(EffectContributions(unit, e => e.ResistanceBonus)),
             $"Blocks {unit.ResistanceMitigationPercent:0}% of non-physical damage before shields and Guard.");

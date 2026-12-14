@@ -118,7 +118,7 @@ namespace SagesOfOzvaram
             var unitHex = _hexGrid.WorldToHex(_playerUnit.Position);
             bool inReach = _hexGrid.GetDistance(unitHex.col, unitHex.row, hex.col, hex.row) <= 1;
 
-            if (inReach && _playerUnit.CurrentAP >= BaseUnit.PickUpAPCost)
+            if (inReach && _playerUnit.CanPickUpItems && _playerUnit.CurrentAP >= BaseUnit.PickUpAPCost)
             {
                 foreach (var dropped in _droppedItems.Where(d => _hexGrid.WorldToHex(d.Position) == hex))
                 {

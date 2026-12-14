@@ -11,6 +11,7 @@ namespace SagesOfOzvaram.Units.Summons
             : base("Brambleboar", maxHP: 20, speed: 6, race: Race.Brambleboar, heroClass: HeroClass.None, rank: UnitRank.Normal, position)
         {
             Factions.Add(Faction.Wild);
+            ExtraTypes.Add("Beast"); // animal - no item Actions (Pick Up)
             Diet = Diet.Omnivore;
             SpriteAssetPath = "imgs/sprites/units/Pawn_Sprite_1"; // placeholder - no unique art yet
             Strength = 10;     // "Attack" on the card - Gore now scales 1:1 with this (on request)

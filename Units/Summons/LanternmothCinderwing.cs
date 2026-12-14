@@ -11,6 +11,7 @@ namespace SagesOfOzvaram.Units.Summons
             : base("Lanternmoth Cinderwing", maxHP: 12, speed: 7, race: Race.LanternmothCinderwing, heroClass: HeroClass.None, rank: UnitRank.Normal, position)
         {
             Factions.Add(Faction.Wild);
+            ExtraTypes.Add("Beast"); // animal - no item Actions (Pick Up)
             Diet = Diet.Herbivore;
             SpriteAssetPath = "imgs/sprites/units/Pawn_Sprite_1"; // placeholder - no unique art yet
             Strength = 3;      // "Attack" on the card

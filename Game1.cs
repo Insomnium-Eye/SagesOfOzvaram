@@ -2793,6 +2793,8 @@ namespace SagesOfOzvaram
         /// </summary>
         private void ExecutePickUp(BaseUnit unit, DroppedItem specific = null)
         {
+            if (!unit.CanPickUpItems)
+                return;
             var unitHex = _hexGrid.WorldToHex(unit.Position);
             var pickup = specific != null
                 ? (_droppedItems.Contains(specific) && specific.Item is ConsumableItem sci && unit.CanCarryConsumable(sci)
@@ -4907,7 +4909,7 @@ namespace SagesOfOzvaram
                 foreach (var neighborHex in _hexGrid.GetNeighbors(flame.Tile.col, flame.Tile.row))
                 {
                     var adjacentUnit = _units.FirstOrDefault(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == neighborHex);
-                    if (adjacentUnit != null && !adjacentUnit.IsBurning && _fireRandom.NextDouble() < FlameTileAdjacentIgniteChance)
+                    if (adjacentUnit != null && !adjacentUnit.IsBurning && _fireRandom.NextDouble() < StatusEffect.GetTileAfflictionChance(FlameTileAdjacentIgniteChance))
                         IgniteUnit(adjacentUnit, null);
 
                     TryIgniteTree(neighborHex.col, neighborHex.row, FlameTileTreeAdjacentIgniteChance);
@@ -6882,7 +6884,7 @@ namespace SagesOfOzvaram
             var attackerHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int distanceTiles = _hexGrid.GetDistance(attackerHex.col, attackerHex.row, tree.Tile.col, tree.Tile.row);
 
-            float hitChance = _pendingMove.GetHitChance(_playerUnit, null, _pendingSourceWeapon, distanceTiles);
+            float hitChance = _pendingMove.Unavoidable ? 1f : _pendingMove.GetHitChance(_playerUnit, null, _pendingSourceWeapon, distanceTiles);
             if (_mapObjectRandom.NextDouble() > hitChance)
             {
                 ShowCombatMessage($"{_playerUnit.Name} misses the Tree.");
@@ -7025,6 +7027,7 @@ namespace SagesOfOzvaram
 
             var parts = outcomes.Select(o =>
             {
+                string verb = o.Chained ? "chained to" : "hit";
                 if (!o.Hit)
                     return $"missed {o.Target.Name}";
 
@@ -7032,7 +7035,7 @@ namespace SagesOfOzvaram
                 string status = o.StatusApplied != null ? $", inflicting {o.StatusApplied}" : "";
                 string fainted = o.TargetFainted ? " - fainted!" : "";
                 string levelUp = o.LeveledUpUnit != null ? $" - {o.LeveledUpUnit.Name} reaches Level {o.LeveledUpUnit.Level}!" : "";
-                return $"hit {o.Target.Name} for {o.Damage}{crit}{status}{fainted}{levelUp}";
+                return $"{verb} {o.Target.Name} for {o.Damage}{crit}{status}{fainted}{levelUp}";
             });
 
             return $"{attacker.Name} used {move.Name}: {string.Join("; ", parts)}";
@@ -8560,7 +8563,7 @@ namespace SagesOfOzvaram
             int distance = _hexGrid.GetDistance(attackerHex.col, attackerHex.row, targetHex.col, targetHex.row);
 
             int damage = _pendingMove.GetDamage(_playerUnit, target, _pendingSourceWeapon);
-            float hitChance = _pendingMove.GetHitChance(_playerUnit, target, _pendingSourceWeapon, distance);
+            float hitChance = _pendingMove.Unavoidable ? 1f : _pendingMove.GetHitChance(_playerUnit, target, _pendingSourceWeapon, distance);
 
             bool isBackstab = Move.IsBackstab(_hexGrid, _playerUnit, target);
             string critLine = _pendingMove.IsGuaranteedCrit(isBackstab)
@@ -8576,7 +8579,7 @@ namespace SagesOfOzvaram
             {
                 $"Target: {target.Name}",
                 damageLine,
-                $"Hit: {hitChance * 100f:0}%",
+                _pendingMove.Unavoidable ? "Hit: Unavoidable" : $"Hit: {hitChance * 100f:0}%",
                 critLine,
             };
 
@@ -8588,7 +8591,7 @@ namespace SagesOfOzvaram
 
             if (_pendingMove.SecondaryStatusEffect != null)
             {
-                float secondaryChance = Move.GetStatusEffectChance(_playerUnit, target, _pendingMove.SecondaryStatusEffect, _pendingMove.SecondaryStatusEffectChance) * 100f;
+                float secondaryChance = _pendingMove.GetSecondaryStatusEffectChance(_playerUnit, target) * 100f;
                 lines.Add($"{_pendingMove.SecondaryStatusEffect}: {secondaryChance:0}%");
             }
 

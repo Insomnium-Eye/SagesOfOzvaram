@@ -11,6 +11,7 @@ namespace SagesOfOzvaram.Units.Summons
             : base("Aetherfluff Beetle", maxHP: 10, speed: 5, race: Race.AetherfluffBeetle, heroClass: HeroClass.None, rank: UnitRank.Normal, position)
         {
             Factions.Add(Faction.Wild);
+            ExtraTypes.Add("Beast"); // animal - no item Actions (Pick Up)
             Diet = Diet.Herbivore;
             SpriteAssetPath = "imgs/sprites/units/Beasts/AetherfluffBeetle/AetherfluffBeetle_Sprite_1";
             Strength = 0;      // "Attack" on the card

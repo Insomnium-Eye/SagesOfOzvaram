@@ -1072,6 +1072,12 @@ namespace SagesOfOzvaram.Units
         /// <summary>Extra Types beyond the automatic ones (e.g. "Beast", "Undead") - for future use.</summary>
         public List<string> ExtraTypes { get; } = new List<string>();
 
+        /// <summary>True for animals/beasts (Type "Beast" - added in each beast's constructor). Beasts can't use item Actions such as Pick Up.</summary>
+        public bool IsBeast => ExtraTypes.Contains("Beast");
+
+        /// <summary>Whether this unit can pick items up off the ground at all - never for beasts or non-creatures (Portal).</summary>
+        public bool CanPickUpItems => !IsBeast && Race != Race.GenericPortal;
+
         /// <summary>Every Type this unit counts as: its Race, "Spellcaster" if IsSpellcaster, then ExtraTypes.</summary>
         public List<string> Types
         {

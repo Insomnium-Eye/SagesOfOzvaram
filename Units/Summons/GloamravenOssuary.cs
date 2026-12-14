@@ -11,6 +11,7 @@ namespace SagesOfOzvaram.Units.Summons
             : base("Gloamraven Ossuary", maxHP: 14, speed: 9, race: Race.GloamravenOssuary, heroClass: HeroClass.None, rank: UnitRank.Normal, position)
         {
             Factions.Add(Faction.Wild);
+            ExtraTypes.Add("Beast"); // animal - no item Actions (Pick Up)
             Diet = Diet.Carnivore;
             AngerRange = 3;
             SpriteAssetPath = "imgs/sprites/units/Pawn_Sprite_1"; // placeholder - no unique art yet

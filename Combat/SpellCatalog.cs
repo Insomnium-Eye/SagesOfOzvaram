@@ -171,13 +171,16 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard ChainLightning = new SpellCard(
             "Chain Lightning",
-            "Lightning arcs to the target, then jumps to up to 2 more nearby enemies at reduced range, each with a small chance to Shock.",
+            "Strikes the target with Electric damage, then chains 3-5 times: each jump hits a unit within 2 tiles of the last one struck for reduced damage. Any unit can be caught in the chain, allies included.",
             HeroClass.Sorcerer,
+            // Primary hit: 8 + INT/3 Electric. Then a 3-5 roll of jumps, each to a random
+            // unhit unit within 2 tiles of the last one struck, at 60% damage.
             new Move("Chain Lightning", "Lightning that doesn't stop at just one target.",
-                apCost: 1, mpCost: 5, range: 4, baseAccuracy: 0.80f, baseDamage: 6,
-                intelligenceDivisor: 3f, damageType: DamageType.Magical,
+                apCost: 1, mpCost: 5, range: 4, baseAccuracy: 0.80f, baseDamage: 8,
+                intelligenceDivisor: 3f, damageType: DamageType.Electric,
                 inflictsStatusEffect: "Shocked", statusEffectChance: 0.15f,
-                animationType: AttackAnimationType.Shooting),
+                animationType: AttackAnimationType.Shooting,
+                chainJumpsMin: 3, chainJumpsMax: 5, chainRange: 2, chainDamageMultiplier: 0.6f),
             "imgs/Cards/Spells/ChainLightning_CardArt");
 
         public static readonly SpellCard EnchantWeapon = new SpellCard(

@@ -11,6 +11,7 @@ namespace SagesOfOzvaram.Units.Summons
             : base("Mireback Slogger", maxHP: 26, speed: 4, race: Race.MirebackSlogger, heroClass: HeroClass.None, rank: UnitRank.Normal, position)
         {
             Factions.Add(Faction.Wild);
+            ExtraTypes.Add("Beast"); // animal - no item Actions (Pick Up)
             Diet = Diet.Herbivore;
             SpriteAssetPath = "imgs/sprites/units/Pawn_Sprite_1"; // placeholder - no unique art yet
             Strength = 10;     // "Attack" on the card - Shove now scales 1:1 with this (on request); unchanged number, old baseDamage-5/STR-2.2 formula rounded to the same 10

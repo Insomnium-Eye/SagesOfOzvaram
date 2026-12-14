@@ -44,6 +44,7 @@ namespace SagesOfOzvaram.Combat
             "Mana Shield",
             "Blink",
             "Flame Burst",
+            "Ice Spike",
         };
     }
 }
