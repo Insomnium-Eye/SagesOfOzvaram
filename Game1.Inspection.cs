@@ -475,6 +475,7 @@ namespace SagesOfOzvaram
                 StatusEffect.WetName => "Soaked by rain or water. Fire hurts less, Electric hurts more, and fire can't take hold.",
                 StatusEffect.MuddyName => "Bogged down in mud: slower and easier to hit.",
                 "Guarding" => "Braced against attacks until its next turn.",
+                StatusEffect.IceNovaName => "Chilled by a wave of frost: a little slower and a little easier to hit.",
                 "Knocked Down" => "Flat on the ground. Must spend AP to stand up before moving, and its attacks are far less accurate.",
                 "Poisoned" => "Poison in the blood saps HP every turn.",
                 "Weak Bleed" => "An open wound that loses HP every turn.",
@@ -583,7 +584,7 @@ namespace SagesOfOzvaram
                 tip.Modifier($"{move.StatusEffectChance * 100f:0}% chance to inflict {move.InflictsStatusEffect}{duration}{AfflictionScalingNote(move.StatusEffectChance, move.DamageType)}", null);
             }
             if (move.SecondaryStatusEffect != null)
-                tip.Modifier($"{move.SecondaryStatusEffectChance * 100f:0}% chance to inflict {move.SecondaryStatusEffect}{AfflictionScalingNote(move.SecondaryStatusEffectChance, move.SecondaryDamageType)}", null);
+                tip.Modifier($"{move.SecondaryStatusEffectChance * 100f:0}% chance to inflict {move.SecondaryStatusEffect}{AfflictionScalingNote(move.SecondaryStatusEffectChance, move.HasSecondaryDamage ? move.SecondaryDamageType : move.DamageType)}", null);
             if (move.HealFlat > 0) tip.Modifier($"Heals {move.HealFlat} HP", true);
             if (move.HealPercentMaxHP > 0f) tip.Modifier($"Heals {move.HealPercentMaxHP * 100f:0}% max HP", true);
             if (move.GrantedAP > 0) tip.Modifier($"Grants {move.GrantedAP} AP", true);

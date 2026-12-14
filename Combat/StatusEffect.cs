@@ -175,6 +175,23 @@ namespace SagesOfOzvaram.Combat
             baseChance >= 1f || baseChance <= 0f ? baseChance
                 : System.Math.Clamp(baseChance, TileAfflictionChanceMin, TileAfflictionChanceMax);
 
+        // ------------------------------------------------------------ Ice Nova
+
+        /// <summary>Frost Nova's affliction: -5% Speed and -5% Evasion for its duration.</summary>
+        public const string IceNovaName = "Ice Nova";
+        public const float IceNovaSpeedReductionPercent = 0.05f;
+        public const float IceNovaEvasionReductionPercent = 0.05f;
+
+        public static StatusEffect CreateIceNova(int durationTurns, BaseUnit source) => new StatusEffect
+        {
+            Name = IceNovaName,
+            Type = StatusEffectType.Affliction,
+            TurnsRemaining = durationTurns,
+            SpeedReductionPercent = IceNovaSpeedReductionPercent,
+            EvasionReductionPercent = IceNovaEvasionReductionPercent,
+            Source = source,
+        };
+
         // ------------------------------------------------------------ Frostbite
 
         /// <summary>Family name shared by every Frostbite tier ("Weak Frostbite", ..., "Severe Frostbite").</summary>

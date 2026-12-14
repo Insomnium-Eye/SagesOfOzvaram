@@ -480,7 +480,7 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>Chance (0-1) this hit's SecondaryStatusEffect lands, scaled by the secondary damage type's stats.</summary>
         public float GetSecondaryStatusEffectChance(BaseUnit attacker, BaseUnit target) =>
-            GetStatusEffectChance(attacker, target, SecondaryStatusEffectChance, SecondaryDamageType);
+            GetStatusEffectChance(attacker, target, SecondaryStatusEffectChance, HasSecondaryDamage ? SecondaryDamageType : DamageType);
 
         /// <summary>
         /// Chance (0-1) an affliction from a unit's attack/spell lands. The base chance is

@@ -205,12 +205,17 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard FrostNova = new SpellCard(
             "Frost Nova",
-            "A burst of frost erupts from the caster, damaging and chilling every adjacent enemy.",
+            "A wave of frost bursts out 4 tiles around the caster, dealing very low Frost damage to every unit caught in it and always inflicting Ice Nova for 3 turns (-5% Speed and Evasion), with a 5% chance of Weak Frostbite.",
             HeroClass.Sorcerer,
+            // Same shape as Flame Burst (radius around the caster, no target), but larger (4) and
+            // Unavoidable so Ice Nova really lands on everyone in range. Low damage: 2 + INT/5.
             new Move("Frost Nova", "The air itself freezes outward in a ring.",
-                apCost: 1, mpCost: 4, range: 0, baseAccuracy: 0.90f, baseDamage: 5,
-                intelligenceDivisor: 3f, damageType: DamageType.Magical,
-                hitsAllAdjacent: true, inflictsStatusEffect: "Frostbite", statusEffectChance: 0.30f),
+                apCost: 1, mpCost: 4, range: 0, baseAccuracy: 1f, baseDamage: 2,
+                intelligenceDivisor: 5f, damageType: DamageType.Frost,
+                hitsRadiusAroundSelf: 4, inflictsStatusEffect: StatusEffect.IceNovaName, statusEffectChance: 1f,
+                statusDurationTurns: 3, requiresTarget: false,
+                secondaryStatusEffect: "Weak Frostbite", secondaryStatusEffectChance: 0.05f,
+                unavoidable: true),
             "imgs/Cards/Spells/FrostNova_CardArt");
 
         public static readonly SpellCard ArcaneShield = new SpellCard(

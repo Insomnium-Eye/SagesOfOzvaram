@@ -483,6 +483,11 @@ namespace SagesOfOzvaram.Combat
                         Source = attacker,
                     });
                     break;
+                case StatusEffect.IceNovaName:
+                    // Re-casting refreshes it (ApplyStatusEffect replaces by name), never shortens it.
+                    target.ApplyStatusEffect(StatusEffect.CreateIceNova(
+                        Math.Max(target.GetStatusEffectTurnsRemaining(StatusEffect.IceNovaName), move.StatusDurationTurns), attacker));
+                    break;
                 case "Slowed":
                     target.ApplySpeedReduction(move.SpeedReductionPercent, move.StatusDurationTurns);
                     break;
