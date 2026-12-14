@@ -39,6 +39,9 @@ namespace SagesOfOzvaram.Combat
         /// <summary>Unavoidable: this move's hits ignore Accuracy and Evasion entirely and always land. Chain jumps are always Unavoidable, even when the primary hit isn't.</summary>
         public bool Unavoidable { get; }
 
+        /// <summary>Enchant Weapon: pick a unit in range, then one of its weapons, which gets ObjectModifier.CreateEnchantWeapon(caster) - handled by Game1.CastEnchantWeapon, not AttackResolver or SpellCaster.</summary>
+        public bool IsEnchantWeapon { get; }
+
         public bool HasSecondaryDamage => SecondaryBaseDamage > 0 || SecondaryStrengthScaling > 0f;
 
         public int GetSecondaryDamage(BaseUnit attacker) =>
@@ -191,10 +194,11 @@ namespace SagesOfOzvaram.Combat
                     int secondaryBaseDamage = 0, DamageType secondaryDamageType = DamageType.Sharp, float secondaryStrengthScaling = 0f,
                     string secondaryStatusEffect = null, float secondaryStatusEffectChance = 0f,
                     int chainJumpsMin = 0, int chainJumpsMax = 0, int chainRange = 0, float chainDamageMultiplier = 1f,
-                    bool unavoidable = false)
+                    bool unavoidable = false, bool isEnchantWeapon = false)
         {
             Name = name;
             Unavoidable = unavoidable;
+            IsEnchantWeapon = isEnchantWeapon;
             ChainJumpsMin = chainJumpsMin;
             ChainJumpsMax = chainJumpsMax;
             ChainRange = chainRange;
@@ -308,7 +312,7 @@ namespace SagesOfOzvaram.Combat
                 SecondaryBaseDamage, SecondaryDamageType, SecondaryStrengthScaling,
                 SecondaryStatusEffect, SecondaryStatusEffectChance,
                 ChainJumpsMin, ChainJumpsMax, ChainRange, ChainDamageMultiplier,
-                Unavoidable);
+                Unavoidable, IsEnchantWeapon);
         }
 
         /// <summary>
@@ -353,6 +357,9 @@ namespace SagesOfOzvaram.Combat
             {
                 breakdown.FlatBase = sourceWeapon?.AttackPower ?? BaseDamage;
             }
+            // ObjectModifier.AttackPowerBonus on this particular weapon instance.
+            if (sourceWeapon != null)
+                breakdown.FlatBase += sourceWeapon.ModifierAttackPowerBonus;
 
             if (StrengthDivisor > 0f)
             {

@@ -185,11 +185,11 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard EnchantWeapon = new SpellCard(
             "Enchant Weapon",
-            "Enchants the caster's or an adjacent ally's weapon, adding bonus magic damage to its hits based on the wielder's Intelligence, until the encounter ends.",
+            "Enchants one weapon of a unit within range (yourself included): its physical hits also deal arcane magic damage (4 + 0.25 x the caster's INT), until the match ends.",
             HeroClass.Sorcerer,
             new Move("Enchant Weapon", "Weave arcane force into cold steel.",
-                apCost: 1, mpCost: 4, range: 1, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true),
+                apCost: 1, mpCost: 4, range: 3, baseAccuracy: 1f, baseDamage: 0,
+                targetsAllies: true, isEnchantWeapon: true),
             "imgs/Cards/Spells/EnchantWeapon_CardArt");
 
         public static readonly SpellCard Fireball = new SpellCard(

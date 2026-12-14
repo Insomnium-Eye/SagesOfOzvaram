@@ -1,3 +1,6 @@
+using System.Collections.Generic;
+using System.Linq;
+
 namespace SagesOfOzvaram.Combat
 {
     /// <summary>Which section of the Items menu an Item belongs to - drives both how it's grouped there and which actions Game1's item-detail view offers for it (Equip/Unequip for a Weapon, Use for a Consumable).</summary>
@@ -21,6 +24,21 @@ namespace SagesOfOzvaram.Combat
         public string Name { get; }
         public string Description { get; }
         public abstract ItemCategory Category { get; }
+
+        /// <summary>Modifiers on THIS instance only (e.g. Enchant Weapon's "Enchanted") - see ObjectModifier.</summary>
+        public List<ObjectModifier> Modifiers { get; } = new List<ObjectModifier>();
+
+        /// <summary>Add `modifier`, replacing any existing one with the same Name (modifiers refresh, they don't stack).</summary>
+        public void ApplyModifier(ObjectModifier modifier)
+        {
+            Modifiers.RemoveAll(m => m.Name == modifier.Name);
+            Modifiers.Add(modifier);
+        }
+
+        public bool HasModifier(string name) => Modifiers.Any(m => m.Name == name);
+
+        /// <summary>Sum of every modifier's AttackPowerBonus (see Move.GetDamageBreakdown).</summary>
+        public int ModifierAttackPowerBonus => Modifiers.Sum(m => m.AttackPowerBonus);
 
         protected Item(string name, string description)
         {

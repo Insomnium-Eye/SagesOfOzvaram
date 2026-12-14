@@ -30,6 +30,37 @@ namespace SagesOfOzvaram.Units
         /// dying to a non-attack cause (e.g. a Bleed tick with no attacker to credit) - both are
         /// scope cuts for this first pass, not permanent design.
         /// </summary>
+        /// <summary>Undo one LevelUp (every stat -2), never below Level 1. Dev tooling (the "level" console command).</summary>
+        public void LevelDown()
+        {
+            if (Level <= 1)
+                return;
+            Level--;
+            Strength -= 2;
+            Accuracy -= 2;
+            Evasion -= 2;
+            Intelligence -= 2;
+            Defense -= 2;
+            Resistance -= 2;
+            Speed -= 2;
+            MaxHP -= 2;
+            HP = Math.Min(Math.Max(1, HP - 2), MaxHP);
+            MaxMP -= 2;
+            CurrentMP = Math.Clamp(CurrentMP - 2, 0, MaxMP);
+            MaxAP -= 2;
+            CurrentAP = Math.Clamp(CurrentAP - 2, 0, MaxAP);
+        }
+
+        /// <summary>Level up/down one step at a time to `level` (min 1), so stats match a unit that leveled naturally.</summary>
+        public void SetLevel(int level)
+        {
+            level = Math.Max(1, level);
+            while (Level < level)
+                LevelUp();
+            while (Level > level)
+                LevelDown();
+        }
+
         public void LevelUp()
         {
             Level++;

@@ -38,6 +38,9 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>The move's own second damage component (Move.SecondaryBaseDamage, e.g. Ice Spike's Sharp), if it has one.</summary>
         public DamageMitigationBreakdown SecondaryMitigation { get; set; }
+
+        /// <summary>Extra hits from ObjectModifiers on the weapon used (e.g. Enchant Weapon's arcane damage), one per modifier that applied.</summary>
+        public List<(string ModifierName, int Damage, DamageMitigationBreakdown Mitigation)> ModifierHits { get; } = new List<(string, int, DamageMitigationBreakdown)>();
     }
 
     /// <summary>
@@ -338,6 +341,21 @@ namespace SagesOfOzvaram.Combat
             {
                 outcome.BonusMitigation = target.TakeDamage(bonusDamage, bonusDamageType, attacker);
                 outcome.Damage += bonusDamage;
+            }
+
+            // ObjectModifiers on the weapon used (e.g. Enchant Weapon: physical hits also deal
+            // arcane Magical damage scaled by the ENCHANTER's INT) - each its own RES-mitigated hit.
+            if (sourceWeapon != null && target.IsAlive)
+            {
+                foreach (var modifier in sourceWeapon.Modifiers)
+                {
+                    int extra = modifier.GetOnHitDamage(move);
+                    if (extra <= 0 || !target.IsAlive)
+                        continue;
+                    var mitigation = target.TakeDamage(extra, modifier.OnHitDamageType, attacker);
+                    outcome.ModifierHits.Add((modifier.Name, extra, mitigation));
+                    outcome.Damage += extra;
+                }
             }
 
             // A move's own second damage component (e.g. Ice Spike: Frost main hit + a little

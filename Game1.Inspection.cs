@@ -354,8 +354,12 @@ namespace SagesOfOzvaram
             {
                 var line = MoveLine(unit, move, weapon).Add("   from ", RichColors.Muted);
                 if (weapon != null)
+                {
                     line.Add(weapon.Name, RichColors.Clickable, WeaponTooltip(unit, weapon, move))
                         .Add(weapon == unit.EquippedWeapon ? " (equipped)" : " (carried)", RichColors.Muted);
+                    foreach (var modifier in weapon.Modifiers)
+                        line.Add(" ").Add(modifier.Name, ModifierColor, ObjectModifierTooltip(modifier));
+                }
                 else
                     line.Add(unit.Race.DisplayName(), RichColors.Clickable, RaceTooltip(unit.Race));
                 lines.Add(line);
@@ -788,6 +792,29 @@ namespace SagesOfOzvaram
                 : "Carried, not equipped: using its attacks costs +1 AP to draw it.", RichColors.Muted);
             if (move != null && weapon.SpecialistAttacks.Contains(move) && weapon.Type.HasValue)
                 tip.Line($"{move.Name} is a specialist attack: only classes trained in {weapon.Type.Value}s ({unit.Class} here) can use it.", RichColors.Muted);
+            foreach (var modifier in weapon.Modifiers)
+            {
+                tip.Line(new RichLine().Add(modifier.Name, ModifierColor).Add(modifier.Source != null ? $" (by {modifier.Source.Name})" : "", RichColors.Muted));
+                foreach (var effect in modifier.DescribeEffects())
+                    tip.Modifier(effect, true);
+            }
+            return tip;
+        }
+
+        private static readonly Color ModifierColor = new Color(200, 160, 255);
+
+        /// <summary>Tooltip for an ObjectModifier on an item (e.g. "Enchanted").</summary>
+        private static Tooltip ObjectModifierTooltip(ObjectModifier modifier)
+        {
+            var tip = new Tooltip(modifier.Name, ModifierColor);
+            if (!string.IsNullOrEmpty(modifier.Description))
+                tip.Line(modifier.Description);
+            if (modifier.Source != null)
+                tip.Line($"Applied by {modifier.Source.Name}.", RichColors.Muted);
+            foreach (var effect in modifier.DescribeEffects())
+                tip.Modifier(effect, true);
+            if (modifier.HasOnHitDamage)
+                tip.Line($"The extra {modifier.OnHitDamageType} damage is reduced by the target's RES.", RichColors.Muted);
             return tip;
         }
 

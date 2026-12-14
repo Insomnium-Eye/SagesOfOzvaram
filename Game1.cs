@@ -656,6 +656,7 @@ namespace SagesOfOzvaram
             _console.OpenWorldModeCallback = EnterOpenWorldMode;
             _console.SummonCallback = DevSummonCommand;
             _console.WeatherCallback = DevWeatherCommand;
+            _console.LevelCallback = DevLevelCommand;
 
             // Status reactions raised from inside BaseUnit (static events - subscribed once here,
             // not per mode, so they never double up): Frostbite's per-action Frost damage, and
@@ -780,6 +781,7 @@ namespace SagesOfOzvaram
         /// </summary>
         private string EnterTestMode()
         {
+            RememberMatchMode(MatchMode.Debug);
             GameLogger.ResetForNewMatch();
             _hasLoggedAnyUnitTurn = false;
 
@@ -794,6 +796,12 @@ namespace SagesOfOzvaram
             SpawnUnits();
             foreach (var unit in _units)
                 unit.LoadContent(Content, GraphicsDevice);
+
+            // Every caster starts at Level 20 in Debug, so high-cost cards (Level >= MP cost
+            // to cast - e.g. Fireball) can be tested right away. Before the AP/MP override below.
+            const int debugStartLevel = 20;
+            foreach (var unit in _units)
+                unit.SetLevel(debugStartLevel);
 
             const int unlimited = 999;
             foreach (var unit in _units)
@@ -859,6 +867,8 @@ namespace SagesOfOzvaram
             _coneAimingModeActive = false;
             _teleportModeActive = false;
             _allyTargetModeActive = false;
+            _enchantModeActive = false;
+            _enchantTargetUnit = null;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -916,6 +926,7 @@ namespace SagesOfOzvaram
         /// </summary>
         private string EnterOriginalMode()
         {
+            RememberMatchMode(MatchMode.Arena);
             GameLogger.ResetForNewMatch();
             _hasLoggedAnyUnitTurn = false;
 
@@ -971,6 +982,8 @@ namespace SagesOfOzvaram
             _coneAimingModeActive = false;
             _teleportModeActive = false;
             _allyTargetModeActive = false;
+            _enchantModeActive = false;
+            _enchantTargetUnit = null;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -1007,6 +1020,7 @@ namespace SagesOfOzvaram
         /// </summary>
         private string EnterOpenWorldMode()
         {
+            RememberMatchMode(MatchMode.OpenWorld);
             GameLogger.ResetForNewMatch();
             _hasLoggedAnyUnitTurn = false;
 
@@ -1045,6 +1059,8 @@ namespace SagesOfOzvaram
             _coneAimingModeActive = false;
             _teleportModeActive = false;
             _allyTargetModeActive = false;
+            _enchantModeActive = false;
+            _enchantTargetUnit = null;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -1507,12 +1523,27 @@ namespace SagesOfOzvaram
 
         protected override void Update(GameTime gameTime)
         {
-            if (GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed ||
-                Keyboard.GetState().IsKeyDown(Keys.Escape))
-                Exit();
-
             var keyboardState = Keyboard.GetState();
             var mouseState = Mouse.GetState();
+
+            // Escape mid-match opens the pause menu (Resume / Restart Match / Quit Game - see
+            // Game1.PauseMenu.cs); on the other screens it still quits straight away.
+            bool escapePressed = keyboardState.IsKeyDown(Keys.Escape) && !_previousKeyboardState.IsKeyDown(Keys.Escape);
+            if (GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed
+                || (escapePressed && _gameState != GameState.Playing))
+                Exit();
+
+            if (_gameState == GameState.Playing && (_pauseMenuActive || escapePressed))
+            {
+                if (_pauseMenuActive)
+                    HandlePauseMenuInput(keyboardState, mouseState);
+                else
+                    OpenPauseMenu();
+                _previousKeyboardState = keyboardState;
+                _previousMouseState = mouseState;
+                base.Update(gameTime);
+                return;
+            }
 
             if (_gameState == GameState.StartMenu)
             {
@@ -1699,7 +1730,7 @@ namespace SagesOfOzvaram
                             }
                         }
                     }
-                    else if (_tileMenuActive)
+                    else if (_tileMenuActive || IsEnchantWeaponMenuOpen)
                     {
                         // Camera holds still while the Tile menu is open, so the option list
                         // anchored next to the inspected tile stays put.
@@ -1750,6 +1781,8 @@ namespace SagesOfOzvaram
                                 _coneAimingModeActive = false;
                                 _teleportModeActive = false;
                                 _allyTargetModeActive = false;
+                                _enchantModeActive = false;
+                                _enchantTargetUnit = null;
                                 _tameBeastModeActive = false;
                                 _trapPlacementModeActive = false;
                                 _leapModeActive = false;
@@ -1791,6 +1824,8 @@ namespace SagesOfOzvaram
                                     _coneAimingModeActive = false;
                                     _teleportModeActive = false;
                                     _allyTargetModeActive = false;
+                                    _enchantModeActive = false;
+                                    _enchantTargetUnit = null;
                                     _tameBeastModeActive = false;
                                     _trapPlacementModeActive = false;
                                     _leapModeActive = false;
@@ -1910,6 +1945,10 @@ namespace SagesOfOzvaram
                         {
                             HandleAllyTargetInput(keyboardState, mouseState);
                         }
+                        else if (_enchantModeActive)
+                        {
+                            HandleEnchantInput(keyboardState, mouseState);
+                        }
                         else if (_tameBeastModeActive)
                         {
                             HandleTameBeastInput(keyboardState, mouseState);
@@ -1979,6 +2018,8 @@ namespace SagesOfOzvaram
                         _coneAimingModeActive = false;
                         _teleportModeActive = false;
                         _allyTargetModeActive = false;
+                        _enchantModeActive = false;
+                        _enchantTargetUnit = null;
                         _tameBeastModeActive = false;
                         _trapPlacementModeActive = false;
                         _leapModeActive = false;
@@ -4232,7 +4273,7 @@ namespace SagesOfOzvaram
         /// mode in the game now behaves identically: wherever the cursor is, the camera already is.
         /// </summary>
         private bool IsTargetingModeActive =>
-            _targetingModeActive || _coneAimingModeActive || _teleportModeActive || _allyTargetModeActive ||
+            _targetingModeActive || _coneAimingModeActive || _teleportModeActive || _allyTargetModeActive || IsEnchantPickingUnit ||
             _tameBeastModeActive || _trapPlacementModeActive || _leapModeActive || _releaseModeActive ||
             _summonPlacementModeActive || _portalPlacementModeActive;
 
@@ -4776,6 +4817,55 @@ namespace SagesOfOzvaram
         /// "weather 00 all" = clear skies. WeatherID is a WeatherType value (00 Clear, 01 Rain).
         /// Area is "all" only for now - ranges come later.
         /// </summary>
+        /// <summary>
+        /// "level" console command. UnitID = the unit's 1-based position in _units (the 4 heroes
+        /// spawn first: 1=Sorcerer, 2=Warrior, 3=Cleric, 4=Hunter, then summons/beasts in spawn
+        /// order) - "level" alone lists them. Uses BaseUnit.SetLevel, so stats follow the level.
+        /// </summary>
+        private List<string> DevLevelCommand(string[] args)
+        {
+            var output = new List<string>();
+            if (_gameState != GameState.Playing || _units.Count == 0)
+            {
+                output.Add("No match running.");
+                return output;
+            }
+
+            if (args.Length == 0)
+            {
+                output.Add("UnitID  Level  Unit");
+                for (int i = 0; i < _units.Count; i++)
+                    output.Add($"{i + 1,6}  {_units[i].Level,5}  {_units[i].Name}{(_units[i].IsAlive ? "" : " (dead)")}");
+                output.Add("Usage: level <UnitID/All> <Level>");
+                return output;
+            }
+
+            if (args.Length < 2 || !int.TryParse(args[1], out int level) || level < 1)
+            {
+                output.Add("Usage: level <UnitID/All> <Level> - Level must be a whole number, 1 or more. Type 'level' to list UnitIDs.");
+                return output;
+            }
+
+            List<BaseUnit> targets;
+            if (args[0].Equals("all", StringComparison.OrdinalIgnoreCase))
+                targets = _units.ToList();
+            else if (int.TryParse(args[0], out int unitId) && unitId >= 1 && unitId <= _units.Count)
+                targets = new List<BaseUnit> { _units[unitId - 1] };
+            else
+            {
+                output.Add($"Unknown UnitID '{args[0]}'. Valid: 1-{_units.Count} or All. Type 'level' to list them.");
+                return output;
+            }
+
+            foreach (var unit in targets)
+            {
+                int before = unit.Level;
+                unit.SetLevel(level);
+                output.Add($"{unit.Name}: Level {before} -> {unit.Level}");
+            }
+            return output;
+        }
+
         private string DevWeatherCommand(string[] args)
         {
             if (_weather == null)
@@ -5660,6 +5750,8 @@ namespace SagesOfOzvaram
         private void CancelAllyTarget(bool returnToCardMenu = true)
         {
             _allyTargetModeActive = false;
+            _enchantModeActive = false;
+            _enchantTargetUnit = null;
             _pendingMove = null;
             _pendingSpellCard = null;
             _allyTargetCandidates.Clear();
@@ -6767,6 +6859,8 @@ namespace SagesOfOzvaram
                     CastAllyShield(spellCard);
                 else if (spellCard.Effect.IsBeastBond)
                     CastBeastBond(spellCard);
+                else if (spellCard.Effect.IsEnchantWeapon)
+                    CastEnchantWeapon(spellCard);
                 else if (spellCard.Effect.IsTameBeast)
                     CastTameBeast(spellCard);
                 else if (spellCard.Effect.IsPlaceTrap)
@@ -7102,6 +7196,14 @@ namespace SagesOfOzvaram
                     lines.Add(bonusLine);
                 }
 
+                foreach (var (modName, modDamage, modMit) in o.ModifierHits)
+                {
+                    if (modMit == null)
+                        continue;
+                    lines.Add($"    [dmg calc] vs {o.Target.Name}, {modName} weapon bonus: {modDamage}"
+                        + $" -> {(modMit.IsPhysical ? "DEF" : "RES")} {modMit.MitigationPercent:0.#}% mitigation -> {modMit.FinalDamage} final damage");
+                }
+
                 if (o.SecondaryMitigation != null)
                 {
                     var secMit = o.SecondaryMitigation;
@@ -7320,7 +7422,7 @@ namespace SagesOfOzvaram
             // deltaTime (not a flat per-frame step) so it's
             // smooth and frame-rate-independent instead of speeding up or stuttering with the
             // frame rate - this was the actual cause of View Map feeling laggy/jittery.
-            if (!_turnMenuActive && !_tileMenuActive && !_attackMenuActive && !_cardMenuActive && !_abilitiesMenuActive && !_itemsMenuActive && !_itemDetailActive)
+            if (!_turnMenuActive && !_tileMenuActive && !_enchantModeActive && !_attackMenuActive && !_cardMenuActive && !_abilitiesMenuActive && !_itemsMenuActive && !_itemDetailActive)
             {
                 float panSpeed = 400f; // pixels/second
                 if (keyboardState.IsKeyDown(Keys.W))
@@ -7372,7 +7474,7 @@ namespace SagesOfOzvaram
             // both scroll the panel AND zoom the camera underneath it.
             if (!_itemDetailActive && !IsMouseOverInspectPanel(mouseState))
             {
-                bool cameraIsUnitLocked = !_viewingMap && !_movementModeActive && !_tileMenuActive && !IsTargetingModeActive;
+                bool cameraIsUnitLocked = !_viewingMap && !_movementModeActive && !_tileMenuActive && !_enchantModeActive && !IsTargetingModeActive;
                 Vector2 zoomOrigin = cameraIsUnitLocked ? _renderer.CameraPosition : new Vector2(mouseState.X, mouseState.Y);
                 if (mouseState.ScrollWheelValue > _previousMouseState.ScrollWheelValue)
                 {
@@ -7685,6 +7787,8 @@ namespace SagesOfOzvaram
                     DrawHexFilled(candidate.Position, fill, outline);
                 }
             }
+
+            DrawEnchantTargetHighlights(viewportSize, mouseState);
 
             // Tame Beast targeting - every tameable candidate highlighted amber/gold (distinct
             // from attack's red and ally-shield's green - this is neither hostile nor an ally
@@ -8156,6 +8260,10 @@ namespace SagesOfOzvaram
                     DrawBottomHint(viewportSize, "Click a highlighted tile to blink there - E to cancel");
                 else if (_allyTargetModeActive)
                     DrawBottomHint(viewportSize, "Select a target to shield (yourself included) - E to cancel");
+                else if (IsEnchantPickingUnit)
+                    DrawBottomHint(viewportSize, "Select a unit whose weapon to enchant (yourself included) - E to cancel");
+                else if (IsEnchantWeaponMenuOpen)
+                    DrawBottomHint(viewportSize, "W/S or mouse to choose a weapon - E or click to enchant it");
                 else if (_tameBeastModeActive)
                     DrawBottomHint(viewportSize, "Select a beast to tame - E to cancel");
                 else if (_trapPlacementModeActive)
@@ -8196,6 +8304,12 @@ namespace SagesOfOzvaram
                 if (_consoleOpen)
                     DrawConsole();
             }
+
+            if (_gameState == GameState.Playing)
+                DrawEnchantScreenUI(viewportSize, (float)gameTime.ElapsedGameTime.TotalSeconds);
+
+            if (_pauseMenuActive)
+                DrawPauseMenu(viewportSize);
 
             _spriteBatch.End();
 
@@ -8445,6 +8559,13 @@ namespace SagesOfOzvaram
                         lines.Add($" - Damage: +{weapon.SpecialistFlatDamageBonus} {weapon.SpecialistFlatDamageBonusType}");
                 }
 
+                foreach (var modifier in weapon.Modifiers)
+                {
+                    lines.Add($"{modifier.Name}{(modifier.Source != null ? $" (by {modifier.Source.Name})" : "")}:");
+                    foreach (var effect in modifier.DescribeEffects())
+                        lines.Add($" - {effect}");
+                }
+
                 // Per-move stat line: ATTACK is a weapon/race stat for FLAT physical damage
                 // before modifiers (Sharp/Blunt), MAGIC is the same for magical damage
                 // (Magical/Light) - weapon.AttackPower if this weapon has been migrated to it,
@@ -8574,6 +8695,13 @@ namespace SagesOfOzvaram
             string damageLine = $"Damage: {damage} ({damageTypeLabel})";
             if (_pendingMove.HasSecondaryDamage)
                 damageLine += $" + {_pendingMove.GetSecondaryDamage(_playerUnit)} ({(_pendingMove.SecondaryDamageType.IsPhysical() ? "Physical" : "Magical")} - {_pendingMove.SecondaryDamageType})";
+            if (_pendingSourceWeapon != null)
+                foreach (var modifier in _pendingSourceWeapon.Modifiers)
+                {
+                    int extra = modifier.GetOnHitDamage(_pendingMove);
+                    if (extra > 0)
+                        damageLine += $" + {extra} ({modifier.OnHitDamageType} - {modifier.Name})";
+                }
 
             var lines = new List<string>
             {

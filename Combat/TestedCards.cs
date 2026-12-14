@@ -45,6 +45,7 @@ namespace SagesOfOzvaram.Combat
             "Blink",
             "Flame Burst",
             "Ice Spike",
+            "Enchant Weapon",
         };
     }
 }

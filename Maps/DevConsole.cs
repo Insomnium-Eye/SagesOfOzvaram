@@ -69,6 +69,9 @@ namespace SagesOfOzvaram.Maps
         /// <summary>Wired to Game1.DevWeatherCommand by Game1 - receives every argument after "weather" ([] = show status, ["01", "all"] = rain over the entire map, ["00", "all"] = clear - see Game1.DevWeatherCommand) and returns a status line.</summary>
         public Func<string[], string> WeatherCallback { get; set; }
 
+        /// <summary>Wired to Game1.DevLevelCommand - receives every argument after "level" ([] = list units with their IDs, ["2", "20"] = unit 2 to Level 20, ["all", "20"]) and returns the output lines.</summary>
+        public Func<string[], List<string>> LevelCallback { get; set; }
+
         public DevConsole(Map map, AssetRegistry assetRegistry)
         {
             _map = map;
@@ -136,6 +139,13 @@ namespace SagesOfOzvaram.Maps
                         break;
                     case "summon":
                         HandleSummonCommand(parts);
+                        break;
+                    case "level":
+                        if (LevelCallback == null)
+                            AddOutput("Error: level command not connected to the console.");
+                        else
+                            foreach (var line in LevelCallback(parts.Skip(1).ToArray()))
+                                AddOutput(line);
                         break;
                     case "weather":
                         AddOutput(WeatherCallback != null
@@ -716,6 +726,8 @@ namespace SagesOfOzvaram.Maps
             AddOutput("original mode - switch back to the normal 20x15 procedural map, character select, and standard decks/AP/MP");
             AddOutput("weather - show the current weather");
             AddOutput("weather <WeatherID> <Area> [turns] - summon weather, e.g. 'weather 01 all'. WeatherID: 00=Clear, 01=Rain. Area: all (entire map; ranges later). Rain lasts 1d10 turns unless [turns] is given");
+            AddOutput("level - list every unit with its UnitID and current Level");
+            AddOutput("level <UnitID/All> <Level> - set one unit (UnitID from 'level') or every current unit to that Level, stats included");
             AddOutput("clear - Clear console output");
             AddOutput("help - Show this message");
         }
