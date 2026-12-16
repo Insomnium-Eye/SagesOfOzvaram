@@ -75,6 +75,36 @@ namespace SagesOfOzvaram.Combat
 
         public bool IsChanneled => ChannelOtherUnitTurns > 0;
 
+        /// <summary>Skill shot: aimed at a TILE within Range, not a unit (see Game1.CastSkillShot). Projectile moves are always tile-targeted too.</summary>
+        public bool TargetsTile { get; init; }
+
+        /// <summary>The chosen tile must be empty: no unit, passable terrain, no tree/obstacle.</summary>
+        public bool RequiresUnoccupiedTile { get; init; }
+
+        /// <summary>The caster teleports onto the chosen tile, then the move resolves from there (e.g. Teleport Strike, with HitsRadiusAroundSelf = 1 to hit everything adjacent).</summary>
+        public bool TeleportsCaster { get; init; }
+
+        /// <summary>Mana Burn: +this much damage per point of the TARGET's current MP. A target with no MP takes no damage at all from this move.</summary>
+        public float DamagePerTargetMP { get; init; }
+
+        /// <summary>
+        /// Multi-hit (e.g. Arcane Barrage): one use fires HitCountMin-HitCountMax hits (rolled) at
+        /// the same target, each rolling its own hit and crit. PerHitDamageVariance = how far
+        /// each hit's damage can swing either way (0.4 = 60%-140% of normal). Stops early if the
+        /// target goes down. 0 = a normal single hit.
+        /// </summary>
+        public int HitCountMin { get; init; }
+        public int HitCountMax { get; init; }
+        public float PerHitDamageVariance { get; init; }
+        public bool IsMultiHit => HitCountMax > 1;
+
+        /// <summary>Multi-hit misfire (Arcane Barrage): each hit has this chance to stray onto a random tile within MisfireRadius of the target instead (rolled before the normal hit roll). A stray hit strikes whatever unit is on that tile - normal hit roll vs that unit - or a tree, or nothing.</summary>
+        public float MisfireChance { get; init; }
+        public int MisfireRadius { get; init; }
+
+        /// <summary>How long this move's InflictsStatusEffect lasts when that status uses a turn-by-turn duration (e.g. Silenced). Null = a fixed StatusDurationTurns.</summary>
+        public RollingDuration StatusRollingDuration { get; init; }
+
         public bool HasSecondaryDamage => SecondaryBaseDamage > 0 || SecondaryStrengthScaling > 0f;
 
         public int GetSecondaryDamage(BaseUnit attacker) =>
@@ -346,7 +376,11 @@ namespace SagesOfOzvaram.Combat
                 SecondaryStatusEffect, SecondaryStatusEffectChance,
                 ChainJumpsMin, ChainJumpsMax, ChainRange, ChainDamageMultiplier,
                 Unavoidable, IsEnchantWeapon)
-            { ChannelOtherUnitTurns = ChannelOtherUnitTurns, Projectile = Projectile };
+            { ChannelOtherUnitTurns = ChannelOtherUnitTurns, Projectile = Projectile, StatusRollingDuration = StatusRollingDuration,
+              TargetsTile = TargetsTile, RequiresUnoccupiedTile = RequiresUnoccupiedTile, TeleportsCaster = TeleportsCaster,
+              DamagePerTargetMP = DamagePerTargetMP,
+              HitCountMin = HitCountMin, HitCountMax = HitCountMax, PerHitDamageVariance = PerHitDamageVariance,
+              MisfireChance = MisfireChance, MisfireRadius = MisfireRadius };
         }
 
         /// <summary>
@@ -408,6 +442,21 @@ namespace SagesOfOzvaram.Combat
                 breakdown.IntelligenceDivisor = IntelligenceDivisor;
                 breakdown.IntBonus = attacker.EffectiveIntelligence / IntelligenceDivisor;
                 bonus += breakdown.IntBonus;
+            }
+
+            // Mana Burn: scales with the target's current MP - and an empty target takes nothing.
+            if (DamagePerTargetMP > 0f && target != null)
+            {
+                breakdown.TargetMP = target.CurrentMP;
+                breakdown.DamagePerTargetMP = DamagePerTargetMP;
+                breakdown.TargetMPBonus = target.CurrentMP * DamagePerTargetMP;
+                bonus += breakdown.TargetMPBonus;
+                if (target.CurrentMP <= 0)
+                {
+                    breakdown.NoManaToBurn = true;
+                    breakdown.Total = 0;
+                    return breakdown;
+                }
             }
 
             float total = breakdown.FlatBase + bonus;

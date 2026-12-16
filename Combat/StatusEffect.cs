@@ -3,6 +3,25 @@ using SagesOfOzvaram.Units;
 
 namespace SagesOfOzvaram.Combat
 {
+    /// <summary>
+    /// A status duration set by its source and decided turn by turn: the effect always lasts
+    /// GuaranteedTurns of the victim's own turns; after that, at the end of each of its turns, it
+    /// continues with ContinueChance (0.5 = a coin flip), and never past MaxTurns. A fixed
+    /// duration of N turns is GuaranteedTurns = MaxTurns = N.
+    /// </summary>
+    public class RollingDuration
+    {
+        public int GuaranteedTurns { get; init; } = 1;
+        public int MaxTurns { get; init; } = 1;
+        public float ContinueChance { get; init; }
+
+        public static RollingDuration Fixed(int turns) => new RollingDuration { GuaranteedTurns = turns, MaxTurns = turns };
+
+        public string Describe() => GuaranteedTurns >= MaxTurns
+            ? $"{MaxTurns} turn{(MaxTurns == 1 ? "" : "s")}"
+            : $"{GuaranteedTurns}-{MaxTurns} turns ({GuaranteedTurns} certain, then {ContinueChance * 100f:0}% each turn to last longer)";
+    }
+
     /// <summary>Buff = positive (helps the affected unit); Affliction = negative (hurts it) - see BaseUnit.StatusEffects/Buffs/Afflictions.</summary>
     public enum StatusEffectType
     {
@@ -186,24 +205,26 @@ namespace SagesOfOzvaram.Combat
         // ------------------------------------------------------------ Silenced
 
         /// <summary>
-        /// Silenced (e.g. Stilled Tongue): no Spell/Summon Cards and no Abilities (Summon Portal,
-        /// Consume Grass, Syphon, ...). Attacks - weapon, magic weapon or racial - and Items still
-        /// work. No severity. Always covers the victim's next turn; at the end of each of its
-        /// turns a coin flip decides whether it continues, up to MaxSilenceTurns turns in all
-        /// (see Game1.TickSilence). Also breaks a channel.
+        /// Silenced: no Spell/Summon Cards and no Abilities (Summon Portal, Consume Grass, Syphon,
+        /// ...). Attacks - weapon, magic weapon or racial - and Items still work. No severity.
+        /// Also breaks a channel. How long it lasts is up to the SOURCE (its RollingDuration -
+        /// e.g. Stilled Tongue: 1 guaranteed turn, then coin flips up to 4).
         /// </summary>
         public const string SilencedName = "Silenced";
-        public const int MaxSilenceTurns = 4;
 
-        public static StatusEffect CreateSilenced(BaseUnit source) => new StatusEffect
+        public static StatusEffect CreateSilenced(BaseUnit source, RollingDuration duration) => new StatusEffect
         {
             Name = SilencedName,
             Type = StatusEffectType.Affliction,
-            TurnsRemaining = -1, // ended by the coin flips, not a countdown
+            TurnsRemaining = -1, // ended by its RollingDuration, not a countdown
+            Rolling = duration,
             Source = source,
         };
 
-        /// <summary>How many of the victim's own turns this effect has lasted through (Silenced's coin-flip cap).</summary>
+        /// <summary>Non-null = this effect's length is decided at the end of each of the victim's own turns by these rules, not by a TurnsRemaining countdown (see Game1.TickRollingDurations).</summary>
+        public RollingDuration Rolling;
+
+        /// <summary>How many of the victim's own turns this effect has lasted through so far (RollingDuration).</summary>
         public int TurnsServed;
 
         // ------------------------------------------------------------ Ice Nova

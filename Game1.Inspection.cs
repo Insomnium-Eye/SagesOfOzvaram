@@ -500,7 +500,8 @@ namespace SagesOfOzvaram
                 StatusEffect.WetName => "Soaked by rain or water. Fire hurts less, Electric hurts more, and fire can't take hold.",
                 StatusEffect.MuddyName => "Bogged down in mud: slower and easier to hit.",
                 "Guarding" => "Braced against attacks until its next turn.",
-                StatusEffect.SilencedName => "Can't cast spells or use abilities (Summon Portal, Consume Grass, Syphon...). Attacks and items still work. At the end of each of its turns, a coin flip decides whether it lasts another turn - 4 turns at most.",
+                StatusEffect.SilencedName => "Can't cast spells or use abilities (Summon Portal, Consume Grass, Syphon...). Attacks and items still work."
+                    + (effect.Rolling != null ? $" Lasts {effect.Rolling.Describe()}; {effect.TurnsServed} served so far." : ""),
                 "Channeling" => "Gathering power for a channeled spell. Stun, Sleep or Silence will break it, wasting the MP.",
                 StatusEffect.IceNovaName => "Chilled by a wave of frost: a little slower and a little easier to hit.",
                 "Knocked Down" => "Flat on the ground. Must spend AP to stand up before moving, and its attacks are far less accurate.",
@@ -617,6 +618,14 @@ namespace SagesOfOzvaram
             if (move.GrantedAP > 0) tip.Modifier($"Grants {move.GrantedAP} AP", true);
             if (move.KnockbackBase > 0) tip.Modifier($"Knocks the target back {move.KnockbackBase} tile{(move.KnockbackBase == 1 ? "" : "s")}", null);
             if (move.IgnitesGrassInRadius) tip.Modifier("Sets grass in the area alight", null);
+            if (move.IsMultiHit)
+                tip.Modifier($"Fires {move.HitCountMin}-{move.HitCountMax} hits; each rolls its own hit and crit{(move.PerHitDamageVariance > 0f ? $", damage +/-{move.PerHitDamageVariance * 100f:0}%" : "")}", null);
+            if (move.MisfireChance > 0f)
+                tip.Modifier($"Each hit: {move.MisfireChance * 100f:0}% chance to misfire onto a random tile within {move.MisfireRadius} of the target (hits whoever is there, allies too)", null);
+            if (move.DamagePerTargetMP > 0f)
+                tip.Modifier($"+{move.DamagePerTargetMP:0.##} damage per point of the target's MP - none if it has no mana", null);
+            if (move.TeleportsCaster)
+                tip.Modifier($"Teleports you to {(move.RequiresUnoccupiedTile ? "an empty" : "a")} tile within {move.Range}, then hits everything adjacent", null);
             if (move.IsChanneled)
                 tip.Modifier($"Channeled: {move.ChannelOtherUnitTurns} turns (MP spent up front)", null);
             if (move.Projectile != null)

@@ -4,6 +4,7 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
 using SagesOfOzvaram.Combat;
+using SagesOfOzvaram.Maps;
 using SagesOfOzvaram.Objects;
 using SagesOfOzvaram.Units;
 
@@ -64,33 +65,58 @@ namespace SagesOfOzvaram
         private HashSet<(int col, int row)> _skillShotValidTiles = new HashSet<(int col, int row)>();
 
         /// <summary>True for a card cast through skill-shot targeting (a projectile and/or a channel) rather than the normal paths.</summary>
-        private static bool SpellIsSkillShot(SpellCard card) => card.Effect.Projectile != null;
+        private static bool SpellIsSkillShot(SpellCard card) => card.Effect.Projectile != null || card.Effect.TargetsTile;
 
         private void HookChannelingEvents()
         {
             _turnSystem.UnitTurnEnded += CountChannelTurn;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedChannelsAndProjectiles;
-            _turnSystem.UnitTurnEnded += TickSilence;
+            _turnSystem.UnitTurnEnded += TickRollingDurations;
         }
 
         private static readonly Random SilenceRandom = new Random();
 
-        /// <summary>End of a Silenced unit's own turn: it has now served one more turn. Below the cap, a coin flip keeps it Silenced; otherwise it wears off.</summary>
-        private void TickSilence(BaseUnit unit)
+        /// <summary>
+        /// End of a unit's own turn: every status of its with a RollingDuration (e.g. Stilled
+        /// Tongue's Silence) has served one more turn. Within its guaranteed turns it simply
+        /// continues; at the cap it ends; otherwise it rolls ContinueChance (a coin flip at 50%).
+        /// </summary>
+        private void TickRollingDurations(BaseUnit unit)
         {
-            var silence = unit.StatusEffects.FirstOrDefault(e => e.Name == StatusEffect.SilencedName);
-            if (silence == null)
-                return;
-
-            silence.TurnsServed++;
-            bool continues = silence.TurnsServed < StatusEffect.MaxSilenceTurns && SilenceRandom.Next(2) == 0;
-            if (continues)
+            foreach (var effect in unit.StatusEffects.Where(e => e.Rolling != null).ToList())
             {
-                ShowCombatMessage($"{unit.Name} is still Silenced (turn {silence.TurnsServed} of up to {StatusEffect.MaxSilenceTurns}).");
-                return;
+                var rules = effect.Rolling;
+                effect.TurnsServed++;
+                bool continues;
+                if (effect.TurnsServed >= rules.MaxTurns)
+                {
+                    GameLogger.Log($"[roll] {unit.Name} {effect.Name}: turn {effect.TurnsServed} of max {rules.MaxTurns} - no roll, it ends");
+                    continues = false;
+                }
+                else if (effect.TurnsServed < rules.GuaranteedTurns)
+                {
+                    continues = true;
+                }
+                else if (Math.Abs(rules.ContinueChance - 0.5f) < 0.001f)
+                {
+                    continues = Dice.CoinFlip(SilenceRandom, $"{unit.Name} {effect.Name} coin flip (turn {effect.TurnsServed} of max {rules.MaxTurns})",
+                        $"{effect.Name} continues", $"{effect.Name} ends");
+                }
+                else
+                {
+                    continues = Dice.Chance(SilenceRandom, rules.ContinueChance, $"{unit.Name} {effect.Name} lasts another turn (turn {effect.TurnsServed} of max {rules.MaxTurns})");
+                }
+
+                if (continues)
+                {
+                    ShowCombatMessage($"{unit.Name} is still {effect.Name} (turn {effect.TurnsServed} of up to {rules.MaxTurns}).");
+                    continue;
+                }
+                unit.RemoveStatusEffect(effect.Name);
+                ShowCombatMessage(effect.Name == StatusEffect.SilencedName
+                    ? $"{unit.Name} can speak again - the Silence wears off."
+                    : $"{unit.Name} is no longer {effect.Name}.");
             }
-            unit.RemoveStatusEffect(StatusEffect.SilencedName);
-            ShowCombatMessage($"{unit.Name} can speak again - the Silence wears off.");
         }
 
         private void ClearChannelsAndProjectiles()
@@ -116,9 +142,17 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
+            var occupied = _units.Where(u => u.IsAlive).Select(u => _hexGrid.WorldToHex(u.Position)).ToHashSet();
             _skillShotValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, range)
                 .Where(h => h != casterHex && _hexGrid.IsInBounds(h.col, h.row))
+                .Where(h => !move.RequiresUnoccupiedTile
+                    || (Pathfinder.IsPassable(_hexGrid, _map, h.col, h.row, occupied) && !IsSolidForProjectile(h)))
                 .ToHashSet();
+            if (_skillShotValidTiles.Count == 0)
+            {
+                ShowCombatMessage($"No valid tile in range for {move.Name}.");
+                return;
+            }
 
             _pendingMove = move;
             _pendingSpellCard = card;
@@ -147,6 +181,11 @@ namespace SagesOfOzvaram
         {
             var caster = _playerUnit;
             var move = _pendingMove;
+            if (move.TeleportsCaster)
+            {
+                ExecuteTeleportStrike(targetTile);
+                return;
+            }
             caster.SpendAP(caster.GetEffectiveAPCost(move, null));
             caster.CurrentMP = Math.Max(0, caster.CurrentMP - move.MPCost);
             if (_pendingSpellCard != null)
@@ -172,6 +211,49 @@ namespace SagesOfOzvaram
             // Channeling takes the rest of the caster's turn.
             _turnMenuActive = false;
             _turnSystem.NextUnit();
+        }
+
+        /// <summary>
+        /// Teleport the caster onto `tile`, then resolve the move from there - AttackResolver pays
+        /// AP/MP and hits every unit within HitsRadiusAroundSelf (1 = adjacent). Adjacent trees
+        /// take the same damage.
+        /// </summary>
+        private void ExecuteTeleportStrike((int col, int row) tile)
+        {
+            var caster = _playerUnit;
+            var move = _pendingMove;
+            var card = _pendingSpellCard;
+
+            caster.Position = _hexGrid.HexToWorld(tile.col, tile.row);
+            ReleasePinOnMovedTarget(caster);
+            ShowCombatMessage($"{caster.Name} teleports to ({tile.col}, {tile.row})!");
+
+            var outcomes = AttackResolver.Resolve(caster, null, move, null, _hexGrid, _map, _units);
+            SpawnAttackAnimations(caster, move, outcomes);
+            ShowCombatMessage(outcomes.Count > 0
+                    ? BuildCombatLogMessage(caster, move, outcomes)
+                    : $"{caster.Name}'s {move.Name} lands with no unit nearby.",
+                BuildDamageCalcLines(move, outcomes));
+
+            int treeDamage = move.GetDamage(caster);
+            foreach (var hex in _hexGrid.GetNeighbors(tile.col, tile.row))
+            {
+                var tree = _trees.FirstOrDefault(t => t.IsActive && t.Tile == hex);
+                if (tree == null)
+                    continue;
+                tree.TakeDamage(treeDamage, move.DamageType);
+                ShowCombatMessage($"{move.Name} hits the Tree at ({hex.col}, {hex.row}) for {treeDamage} damage!");
+                if (!tree.IsActive)
+                {
+                    ShowCombatMessage("The Tree falls, dropping a Wood.");
+                    _droppedItems.Add(new DroppedItem(ConsumableCatalog.Wood, _hexGrid.HexToWorld(tree.Tile.col, tree.Tile.row)));
+                    RemoveTree(tree);
+                }
+            }
+
+            if (card != null)
+                RemoveCardFromHand(card);
+            CancelSkillShot(returnToCardMenu: false);
         }
 
         private void CancelSkillShot(bool returnToCardMenu)
@@ -407,6 +489,12 @@ namespace SagesOfOzvaram
                         if (_hexGrid.IsInBounds(hex.col, hex.row))
                             DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(255, 60, 20, 50), new Color(255, 90, 40, 110));
                     DrawHexFilled(_hexGrid.HexToWorld(hoveredHex.col, hoveredHex.row), new Color(255, 60, 20, 170), Color.White);
+                }
+                else if (_skillShotValidTiles.Contains(hoveredHex) && _pendingMove != null && _pendingMove.TeleportsCaster)
+                {
+                    foreach (var hex in _hexGrid.GetNeighbors(hoveredHex.col, hoveredHex.row))
+                        DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(170, 100, 255, 90), new Color(200, 150, 255, 180));
+                    DrawHexFilled(_hexGrid.HexToWorld(hoveredHex.col, hoveredHex.row), new Color(170, 100, 255, 170), Color.White);
                 }
             }
 

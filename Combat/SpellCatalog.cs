@@ -261,38 +261,64 @@ namespace SagesOfOzvaram.Combat
             new Move("Stilled Tongue", "Words die in the throat before they can be spoken.",
                 apCost: 1, mpCost: 3, range: 4, baseAccuracy: 1f, baseDamage: 0,
                 inflictsStatusEffect: StatusEffect.SilencedName, statusEffectChance: 0.75f,
-                unavoidable: true),
+                unavoidable: true)
+            {
+                // Stilled Tongue's own rule: the next turn is certain, then a coin flip at the end
+                // of each turn, 4 turns at most. Other Silence sources set their own.
+                StatusRollingDuration = new RollingDuration { GuaranteedTurns = 1, MaxTurns = 4, ContinueChance = 0.5f },
+            },
             "imgs/Cards/Spells/Curse_CardArt"); // placeholder art
 
         public static readonly SpellCard TeleportStrike = new SpellCard(
             "Teleport Strike",
-            "Blink directly beside a distant target and strike them with arcane force, closing the gap instantly.",
+            "Teleport to an empty tile up to 3 away. Everything next to where you land takes arcane damage, with a 15% chance to be knocked down.",
             HeroClass.Sorcerer,
+            // Very little base damage, high INT scaling: 2 + INT/1.5. Lands on everything
+            // adjacent to the arrival tile (allies too) - no hit roll.
             new Move("Teleport Strike", "Here, then there, then already swinging.",
-                apCost: 1, mpCost: 4, range: 3, baseAccuracy: 0.85f, baseDamage: 5,
-                intelligenceDivisor: 3f, damageType: DamageType.Magical,
-                attackerAdvanceTiles: 3),
+                apCost: 1, mpCost: 4, range: 3, baseAccuracy: 1f, baseDamage: 2,
+                intelligenceDivisor: 1.5f, damageType: DamageType.Magical,
+                hitsRadiusAroundSelf: 1, requiresTarget: false, unavoidable: true,
+                canInflictKnockdown: true, knockdownChanceIfStrongerStr: 0.15f, knockdownChanceOtherwise: 0.15f)
+            {
+                TargetsTile = true,
+                RequiresUnoccupiedTile = true,
+                TeleportsCaster = true,
+            },
             "imgs/Cards/Spells/TeleportStrike_CardArt");
 
         public static readonly SpellCard ManaBurn = new SpellCard(
             "Mana Burn",
-            "Sears a target's mana reserves, dealing bonus magic damage - especially effective against other casters.",
+            "Ignite a target's mana: the more MP it has, the more it hurts. Does nothing to a target with no mana.",
             HeroClass.Sorcerer,
+            // No base damage: INT/3 + 0.5 per point of the target's current MP, and 0 if it has none.
             new Move("Mana Burn", "Set a target's own reserves alight.",
-                apCost: 1, mpCost: 3, range: 4, baseAccuracy: 0.85f, baseDamage: 4,
-                intelligenceDivisor: 4f, damageType: DamageType.Magical,
-                animationType: AttackAnimationType.Shooting),
+                apCost: 1, mpCost: 3, range: 4, baseAccuracy: 0.85f, baseDamage: 0,
+                intelligenceDivisor: 3f, damageType: DamageType.Magical,
+                animationType: AttackAnimationType.Shooting)
+            {
+                DamagePerTargetMP = 0.5f,
+            },
             "imgs/Cards/Spells/ManaBurn_CardArt");
 
-        public static readonly SpellCard MagicMissile = new SpellCard(
-            "Magic Missile",
-            "A cheap, reliable bolt of raw magic - low cost, low damage, but rarely misses.",
+        public static readonly SpellCard ArcaneBarrage = new SpellCard(
+            "Arcane Barrage",
+            "Fire 3-5 small arcane bolts at one target. Each rolls its own hit and crit and its damage varies - and each has a 15% chance to misfire onto a random nearby tile.",
             HeroClass.Sorcerer,
-            new Move("Magic Missile", "The first spell every apprentice learns to never miss.",
-                apCost: 1, mpCost: 1, range: 4, baseAccuracy: 0.95f, baseDamage: 3,
-                intelligenceDivisor: 4f, damageType: DamageType.Magical,
-                animationType: AttackAnimationType.Shooting),
-            "imgs/Cards/Spells/MagicMissile_CardArt");
+            // Per bolt: 1 + INT/6, varying 60%-140%. 3-5 bolts, each its own hit/crit roll.
+            new Move("Arcane Barrage", "A storm of tiny bolts - none of them much alone.",
+                apCost: 1, mpCost: 3, range: 5, baseAccuracy: 0.80f, baseDamage: 1,
+                intelligenceDivisor: 6f, damageType: DamageType.Magical,
+                critChance: 0.05f, critMultiplier: 2f,
+                animationType: AttackAnimationType.Shooting)
+            {
+                HitCountMin = 3,
+                HitCountMax = 5,
+                PerHitDamageVariance = 0.4f,
+                MisfireChance = 0.15f,
+                MisfireRadius = 2,
+            },
+            "imgs/Cards/Spells/MagicMissile_CardArt"); // placeholder art
 
         public static readonly SpellCard ArcaneOrb = new SpellCard(
             "Arcane Orb",
@@ -789,7 +815,7 @@ namespace SagesOfOzvaram.Combat
             Meditate, ForcedSleep, ConjurePotions, BandageWound, SecondWind,
             Brace, RallyCry, SteadyHands,
             ManaShield, Blink, FlameBurst, IceSpike, ChainLightning, EnchantWeapon,
-            Fireball, FrostNova, ArcaneShield, StilledTongue, TeleportStrike, ManaBurn, MagicMissile, ArcaneOrb,
+            Fireball, FrostNova, ArcaneShield, StilledTongue, TeleportStrike, ManaBurn, ArcaneBarrage, ArcaneOrb, // Arcane Barrage took Magic Missile's slot (and ID)
             TezsMercy, ClearMind, MinorCleanse, RadiantBolt, BlessingOfLight, HallowedWard, TezsVigil,
             DawnfireSmite, MercyReach, Purify, Consecration, GuardianStep, DivineRebuke, HaloOfTez,
             SanctifiedStrike, SunflareTouch,

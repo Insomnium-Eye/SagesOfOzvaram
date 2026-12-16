@@ -26,6 +26,12 @@ namespace SagesOfOzvaram.Combat
         public float SpecialistIntelligenceDivisor;
         public float SpecialistIntBonus;
 
+        /// <summary>Mana Burn (Move.DamagePerTargetMP): the target's MP at the time, the per-MP rate, and the resulting bonus. NoManaToBurn = the target had none, so the whole hit is 0.</summary>
+        public int TargetMP;
+        public float DamagePerTargetMP;
+        public float TargetMPBonus;
+        public bool NoManaToBurn;
+
         /// <summary>0 = this move doesn't scale off the equipped weapon's AttackPower at all (e.g. Arrow Rain: 0.5 = +50%, added ON TOP of FlatBase rather than replacing it - see Move.WeaponDamagePercent).</summary>
         public float WeaponDamagePercent;
         public float WeaponDamageBonus;

@@ -24,6 +24,17 @@ namespace SagesOfOzvaram.Combat
         /// <summary>True if this hit came from a chain jump (Chain Lightning) rather than the primary target.</summary>
         public bool Chained { get; set; }
 
+        /// <summary>For a multi-hit move (Arcane Barrage): which hit this was, 1-based. 0 = not multi-hit.</summary>
+        public int HitNumber { get; set; }
+
+        /// <summary>This hit misfired onto MisfireTile instead of the intended target. Target is whoever was standing there (null if nobody - Game1 then checks the tile for a tree).</summary>
+        public bool Misfired { get; set; }
+        public (int col, int row)? MisfireTile { get; set; }
+        public BaseUnit IntendedTarget { get; set; }
+
+        /// <summary>Set by Game1 when a misfire with no unit on its tile hits a tree there instead.</summary>
+        public int StrayTreeDamage { get; set; }
+
         /// <summary>Whoever got credited with a level-up from this hit (see ResolveAgainst's kill check) - null unless this hit actually killed a Wild-faction unit. Credited to the attacker's Owner if it has one (a summon's kill makes its summoner stronger, not the summon itself), otherwise the attacker directly.</summary>
         public BaseUnit LeveledUpUnit { get; set; }
 
@@ -105,6 +116,11 @@ namespace SagesOfOzvaram.Combat
                 targets = primaryTarget != null ? new List<BaseUnit> { primaryTarget } : new List<BaseUnit>();
 
             var outcomes = new List<AttackOutcome>();
+            if (move.IsMultiHit && targets.Count == 1)
+            {
+                outcomes.AddRange(ResolveMultiHit(attacker, targets[0], move, sourceWeapon, grid, map, unitsSnapshot));
+                targets = new List<BaseUnit>();
+            }
             foreach (var target in targets)
                 outcomes.Add(ResolveAgainst(attacker, target, move, sourceWeapon, grid, map, unitsSnapshot));
 
@@ -244,6 +260,48 @@ namespace SagesOfOzvaram.Combat
             return allUnits.Where(u => u != attacker && u.IsAlive && coneHexes.Contains(grid.WorldToHex(u.Position))).ToList();
         }
 
+        /// <summary>Multi-hit: roll how many hits, then resolve each against `target` with its own damage variance roll. Stops once the target is down.</summary>
+        private static List<AttackOutcome> ResolveMultiHit(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
+            HexGrid grid, Map map, IList<BaseUnit> allUnits)
+        {
+            var outcomes = new List<AttackOutcome>();
+            int hits = Dice.Range(Rng, move.HitCountMin, move.HitCountMax, $"{move.Name} hit count");
+            for (int i = 1; i <= hits; i++)
+            {
+                if (!target.IsAlive || target.IsFainted)
+                {
+                    GameLogger.Log($"{move.Name}: {target.Name} is down - the remaining {hits - i + 1} fizzle out");
+                    break;
+                }
+                float variance = move.PerHitDamageVariance > 0f
+                    ? Dice.Float(Rng, 1f - move.PerHitDamageVariance, 1f + move.PerHitDamageVariance, $"{move.Name} hit {i} damage variance")
+                    : 1f;
+                AttackOutcome outcome;
+                if (move.MisfireChance > 0f && Dice.Chance(Rng, move.MisfireChance, $"{move.Name} hit {i} misfires"))
+                {
+                    var targetHex = grid.WorldToHex(target.Position);
+                    var tiles = grid.GetHexesInRadius(targetHex.col, targetHex.row, move.MisfireRadius)
+                        .Where(h => h != targetHex && grid.IsInBounds(h.col, h.row))
+                        .ToList();
+                    var tile = Dice.Pick(Rng, tiles, $"{move.Name} hit {i} stray landing tile", h => $"({h.col}, {h.row})");
+                    var struck = allUnits.FirstOrDefault(u => u.IsAlive && grid.WorldToHex(u.Position) == tile);
+                    outcome = struck != null
+                        ? ResolveAgainst(attacker, struck, move, sourceWeapon, grid, map, allUnits, variance)
+                        : new AttackOutcome();
+                    outcome.Misfired = true;
+                    outcome.MisfireTile = tile;
+                    outcome.IntendedTarget = target;
+                }
+                else
+                {
+                    outcome = ResolveAgainst(attacker, target, move, sourceWeapon, grid, map, allUnits, variance);
+                }
+                outcome.HitNumber = i;
+                outcomes.Add(outcome);
+            }
+            return outcomes;
+        }
+
         /// <summary>
         /// A projectile's explosion (e.g. Fireball): hits each listed unit with `move` - always
         /// lands (no hit roll), damage scaled by that unit's multiplier, and the move's status
@@ -275,7 +333,7 @@ namespace SagesOfOzvaram.Combat
             var outcomes = new List<AttackOutcome>();
             var struck = new HashSet<BaseUnit> { firstTarget };
             var current = firstTarget;
-            int jumps = Rng.Next(move.ChainJumpsMin, move.ChainJumpsMax + 1);
+            int jumps = Dice.Range(Rng, move.ChainJumpsMin, move.ChainJumpsMax, $"{move.Name} jumps");
 
             for (int i = 0; i < jumps; i++)
             {
@@ -286,7 +344,7 @@ namespace SagesOfOzvaram.Combat
                 if (candidates.Count == 0)
                     break;
 
-                var next = candidates[Rng.Next(candidates.Count)];
+                var next = Dice.Pick(Rng, candidates, $"{move.Name} jump {i + 1} target", u => u.Name);
                 struck.Add(next);
                 var outcome = ResolveAgainst(attacker, next, move, sourceWeapon, grid, map, allUnits, move.ChainDamageMultiplier, unavoidable: true);
                 outcome.Chained = true;
@@ -323,10 +381,15 @@ namespace SagesOfOzvaram.Combat
                 attacker.RemoveStatusEffect(vitalShot.Name);
 
             // Unavoidable (e.g. Chain Lightning's arcs): always hits, ignoring ACC/EVA.
+            if (guaranteedHitAndCrit)
+                GameLogger.Log($"[roll] {attacker.Name} {move.Name} hits {target.Name}: no roll - Vital Shot guarantees a hit and a crit");
+            else if (unavoidable)
+                GameLogger.Log($"[roll] {attacker.Name} {move.Name} hits {target.Name}: no roll - Unavoidable");
+
             if (!guaranteedHitAndCrit && !unavoidable)
             {
                 float hitChance = move.GetHitChance(attacker, target, sourceWeapon, distanceTiles);
-                if (Rng.NextDouble() > hitChance)
+                if (!Dice.Chance(Rng, hitChance, $"{attacker.Name} {move.Name} hits {target.Name}"))
                 {
                     // Aggro System (reworked, on request): a miss deals 0% damage, so it generates
                     // no aggro at all now - only actually taking damage does (see ApplyDamageAggro
@@ -338,7 +401,8 @@ namespace SagesOfOzvaram.Combat
 
             outcome.Hit = true;
 
-            bool crit = guaranteedHitAndCrit || move.IsGuaranteedCrit(isBackstab) || Rng.NextDouble() < move.CritChance;
+            bool crit = guaranteedHitAndCrit || move.IsGuaranteedCrit(isBackstab)
+                || Dice.Chance(Rng, move.CritChance, $"{attacker.Name} {move.Name} crits {target.Name}");
             outcome.Crit = crit;
 
             var damageCalc = move.GetDamageBreakdown(attacker, target, sourceWeapon);
@@ -426,7 +490,7 @@ namespace SagesOfOzvaram.Combat
                     continue;
                 string inflictedFamily = StatusEffect.TryParseTieredName(status, out _, out var tieredFamily) ? tieredFamily : status;
                 if (target.IsFamilyBlocked(inflictedFamily)
-                    || Rng.NextDouble() >= chance)
+                    || !Dice.Chance(Rng, chance, $"{move.Name} inflicts {status} on {target.Name}"))
                     continue;
 
                 InflictMoveStatusEffect(attacker, target, move, status);
@@ -436,7 +500,7 @@ namespace SagesOfOzvaram.Combat
                 target.ApplyAfflictionPlacementAggro(attacker);
             }
 
-            if (Rng.NextDouble() < move.GetKnockdownChance(attacker, target))
+            if (target.IsAlive && Dice.Chance(Rng, move.GetKnockdownChance(attacker, target), $"{move.Name} knocks down {target.Name}"))
             {
                 target.ApplyKnockdown(move.KnockdownStandUpAPCost);
                 outcome.StatusApplied = outcome.StatusApplied != null ? outcome.StatusApplied + ", Knocked Down" : "Knocked Down";
@@ -505,8 +569,9 @@ namespace SagesOfOzvaram.Combat
                     });
                     break;
                 case StatusEffect.SilencedName:
-                    // Re-silencing restarts it: next turn guaranteed again, then coin flips.
-                    target.ApplyStatusEffect(StatusEffect.CreateSilenced(attacker));
+                    // Duration comes from the source (the move). Re-silencing restarts it.
+                    target.ApplyStatusEffect(StatusEffect.CreateSilenced(attacker,
+                        move.StatusRollingDuration ?? RollingDuration.Fixed(Math.Max(1, move.StatusDurationTurns))));
                     break;
                 case StatusEffect.IceNovaName:
                     // Re-casting refreshes it (ApplyStatusEffect replaces by name), never shortens it.

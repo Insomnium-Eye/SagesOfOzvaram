@@ -50,6 +50,8 @@ namespace SagesOfOzvaram.Combat
             "Fireball",
             "Arcane Shield",
             "Chain Lightning",
+            "Stilled Tongue",
+            "Teleport Strike",
         };
     }
 }

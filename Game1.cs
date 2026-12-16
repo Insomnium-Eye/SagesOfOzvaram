@@ -657,6 +657,8 @@ namespace SagesOfOzvaram
             _console.SummonCallback = DevSummonCommand;
             _console.WeatherCallback = DevWeatherCommand;
             _console.LevelCallback = DevLevelCommand;
+            // Every dice roll (see Combat.Dice) shows in the dev console too, not just the terminal.
+            Dice.Rolled += line => _console.Log(line);
 
             // Status reactions raised from inside BaseUnit (static events - subscribed once here,
             // not per mode, so they never double up): Frostbite's per-action Frost damage, and
@@ -2425,7 +2427,7 @@ namespace SagesOfOzvaram
                 // Test Mode draws sequentially from the FRONT of the deck instead of randomly -
                 // BuildTestDeck sorts Untested cards there, so "Untested cards always come up
                 // first" actually holds; a random draw would make that ordering meaningless.
-                int cardIndex = _testModeActive ? 0 : _deckRandom.Next(deck.Count);
+                int cardIndex = _testModeActive ? 0 : Dice.Range(_deckRandom, 1, deck.Count, $"{heroClass} card draw (deck position)") - 1;
                 drawn.Add(deck[cardIndex]);
                 deck.RemoveAt(cardIndex);
             }
@@ -3568,7 +3570,7 @@ namespace SagesOfOzvaram
         /// </summary>
         private void WanderUnit(BaseUnit unit)
         {
-            if (_deckRandom.NextDouble() >= WanderChancePerTurn)
+            if (!Dice.Chance(_deckRandom, WanderChancePerTurn, $"{unit.Name} wanders"))
                 return;
 
             var unitHex = _hexGrid.WorldToHex(unit.Position);
@@ -3580,7 +3582,7 @@ namespace SagesOfOzvaram
             if (openNeighbors.Count == 0)
                 return;
 
-            var destination = openNeighbors[_deckRandom.Next(openNeighbors.Count)];
+            var destination = Dice.Pick(_deckRandom, openNeighbors, $"{unit.Name} wander direction", h => $"tile ({h.col}, {h.row})");
             MoveUnitTowards(unit, destination);
         }
 
@@ -3745,7 +3747,7 @@ namespace SagesOfOzvaram
             int minDistance = topAggro.Min(Distance);
             var nearest = topAggro.Where(c => Distance(c) == minDistance).ToList();
 
-            return nearest.Count == 1 ? nearest[0] : nearest[_aiTargetRandom.Next(nearest.Count)];
+            return nearest.Count == 1 ? nearest[0] : Dice.Pick(_aiTargetRandom, nearest, "AI target tie-break (same aggro and distance)", u => u.Name);
         }
 
         /// <summary>Walk `aiUnit` to whichever reachable tile adjacent to `target` is cheapest to path to - shared by RunSimpleAI's player-only logic and RunAggroDrivenSummonAI. No-op (sits tight) if nothing adjacent to `target` is reachable at all (e.g. boxed in).</summary>
@@ -3798,6 +3800,7 @@ namespace SagesOfOzvaram
                 : null;
 
             var outcomes = AttackResolver.Resolve(aiUnit, primaryTarget, move, sourceWeapon, _hexGrid, _map, _units, aimDirection);
+            ApplyStrayHitsToTrees(aiUnit, move, outcomes);
             ApplyMoveTileEffects(aiUnit, move);
             SpawnAttackAnimations(aiUnit, move, outcomes);
             ShowCombatMessage(BuildCombatLogMessage(aiUnit, move, outcomes), BuildDamageCalcLines(move, outcomes));
@@ -4907,7 +4910,7 @@ namespace SagesOfOzvaram
                 case WeatherType.Rain:
                     int turns = args.Length > 2 && int.TryParse(args[2], out int t) && t > 0
                         ? t
-                        : new Random().Next(1, WeatherSystem.MaxRainTurns + 1);
+                        : Dice.Range(new Random(), 1, WeatherSystem.MaxRainTurns, "Weather command: rain duration (turns)");
                     _weather.ForceRain(turns);
                     OnRainStarted();
                     return $"Rain summoned over the entire map for {_weather.RainTurnsRemaining} turn(s).";
@@ -4989,14 +4992,14 @@ namespace SagesOfOzvaram
                 foreach (var neighborHex in _hexGrid.GetNeighbors(hex.col, hex.row))
                     TryIgniteTile(neighborHex.col, neighborHex.row);
 
-                if (_fireRandom.NextDouble() < WeakBurningSpreadChance)
+                if (Dice.Chance(_fireRandom, WeakBurningSpreadChance, $"Fire spreads from {burningUnit.Name} to a neighbor"))
                 {
                     var spreadCandidates = _units.Where(u => u != burningUnit && u.IsAlive && !u.IsBurning
                             && _hexGrid.GetDistance(hex.col, hex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) == 1)
                         .ToList();
                     if (spreadCandidates.Count > 0)
                     {
-                        var spreadTarget = spreadCandidates[_fireRandom.Next(spreadCandidates.Count)];
+                        var spreadTarget = Dice.Pick(_fireRandom, spreadCandidates, "Fire spread target", u => u.Name);
                         IgniteUnit(spreadTarget, burningUnit);
                         ShowCombatMessage($"The fire spreads to {spreadTarget.Name}!");
                     }
@@ -5020,7 +5023,8 @@ namespace SagesOfOzvaram
                 foreach (var neighborHex in _hexGrid.GetNeighbors(flame.Tile.col, flame.Tile.row))
                 {
                     var adjacentUnit = _units.FirstOrDefault(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == neighborHex);
-                    if (adjacentUnit != null && !adjacentUnit.IsBurning && _fireRandom.NextDouble() < StatusEffect.GetTileAfflictionChance(FlameTileAdjacentIgniteChance))
+                    if (adjacentUnit != null && !adjacentUnit.IsBurning
+                        && Dice.Chance(_fireRandom, StatusEffect.GetTileAfflictionChance(FlameTileAdjacentIgniteChance), $"Flames at ({flame.Tile.col}, {flame.Tile.row}) ignite {adjacentUnit.Name}"))
                         IgniteUnit(adjacentUnit, null);
 
                     TryIgniteTree(neighborHex.col, neighborHex.row, FlameTileTreeAdjacentIgniteChance);
@@ -5085,7 +5089,7 @@ namespace SagesOfOzvaram
             if (tree == null)
                 return; // no tree, already burning, or wet
 
-            if (chance < 1f && _fireRandom.NextDouble() >= chance)
+            if (chance < 1f && !Dice.Chance(_fireRandom, chance, $"Tree at ({col}, {row}) catches fire"))
                 return;
 
             tree.IsBurning = true;
@@ -5261,7 +5265,7 @@ namespace SagesOfOzvaram
             if (move.TargetsAllies)
                 return false;
 
-            return move.BaseDamage > 0 || (move.Range > 0 && move.InflictsStatusEffect != null);
+            return move.BaseDamage > 0 || move.DamagePerTargetMP > 0f || (move.Range > 0 && move.InflictsStatusEffect != null);
         }
 
         /// <summary>
@@ -5861,7 +5865,7 @@ namespace SagesOfOzvaram
             _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
             _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
 
-            bool success = _deckRandom.NextDouble() < _pendingMove.BaseAccuracy;
+            bool success = Dice.Chance(_deckRandom, _pendingMove.BaseAccuracy, $"{_playerUnit.Name} {_pendingMove.Name} succeeds");
             if (success)
             {
                 target.Owner = _playerUnit;
@@ -6291,7 +6295,7 @@ namespace SagesOfOzvaram
                 return;
             _lastWildSpawnCheckTurn = _turnSystem.CurrentTurn;
 
-            if (_deckRandom.NextDouble() >= WildAnimalSpawnChancePerTurn)
+            if (!Dice.Chance(_deckRandom, WildAnimalSpawnChancePerTurn, "A wild animal wanders onto the field"))
                 return;
 
             int currentWildCount = _units.Count(u => u.IsAlive && u.Owner == null && u.Factions.Contains(Faction.Wild));
@@ -6303,7 +6307,7 @@ namespace SagesOfOzvaram
                 return;
 
             var beastCards = GetWildBeastCards();
-            var card = beastCards[_deckRandom.Next(beastCards.Count)];
+            var card = Dice.Pick(_deckRandom, beastCards, "Which wild animal arrives", c => c.Name);
             var position = _hexGrid.HexToWorld(edgeTile.Value.col, edgeTile.Value.row);
             var beast = CreateSummonUnit(card, position);
             beast.LoadContent(Content, GraphicsDevice);
@@ -6964,6 +6968,7 @@ namespace SagesOfOzvaram
         private void ExecutePendingAttack(BaseUnit target, HexDirection? aimDirection = null)
         {
             var outcomes = AttackResolver.Resolve(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map, _units, aimDirection);
+            ApplyStrayHitsToTrees(_playerUnit, _pendingMove, outcomes);
             ApplyMoveTileEffects(_playerUnit, _pendingMove);
             SpawnAttackAnimations(_playerUnit, _pendingMove, outcomes);
             ShowCombatMessage(BuildCombatLogMessage(_playerUnit, _pendingMove, outcomes), BuildDamageCalcLines(_pendingMove, outcomes));
@@ -7007,13 +7012,13 @@ namespace SagesOfOzvaram
             int distanceTiles = _hexGrid.GetDistance(attackerHex.col, attackerHex.row, tree.Tile.col, tree.Tile.row);
 
             float hitChance = _pendingMove.Unavoidable ? 1f : _pendingMove.GetHitChance(_playerUnit, null, _pendingSourceWeapon, distanceTiles);
-            if (_mapObjectRandom.NextDouble() > hitChance)
+            if (!Dice.Chance(_mapObjectRandom, hitChance, $"{_playerUnit.Name} {_pendingMove.Name} hits the Tree"))
             {
                 ShowCombatMessage($"{_playerUnit.Name} misses the Tree.");
             }
             else
             {
-                bool crit = _mapObjectRandom.NextDouble() < _pendingMove.CritChance;
+                bool crit = Dice.Chance(_mapObjectRandom, _pendingMove.CritChance, $"{_playerUnit.Name} {_pendingMove.Name} crits the Tree");
                 var damageCalc = _pendingMove.GetDamageBreakdown(_playerUnit, null, _pendingSourceWeapon);
                 int damage = damageCalc.Total;
                 if (crit)
@@ -7071,14 +7076,20 @@ namespace SagesOfOzvaram
 
             foreach (var outcome in outcomes)
             {
-                if (outcome.Target == null)
+                // A misfired bolt with nobody on its tile still flies there.
+                Vector2 toPosition;
+                if (outcome.Target != null)
+                    toPosition = outcome.Target.Position;
+                else if (outcome.MisfireTile.HasValue)
+                    toPosition = _hexGrid.HexToWorld(outcome.MisfireTile.Value.col, outcome.MisfireTile.Value.row);
+                else
                     continue;
 
                 float travelDuration;
                 float holdDuration;
                 if (move.AnimationType == AttackAnimationType.Shooting)
                 {
-                    var toHex = _hexGrid.WorldToHex(outcome.Target.Position);
+                    var toHex = _hexGrid.WorldToHex(toPosition);
                     int distanceTiles = _hexGrid.GetDistance(fromHex.col, fromHex.row, toHex.col, toHex.row);
                     // Slower than the old 0.15 + 0.03/tile - the Update loop now actually pauses
                     // the game on this (see the ShowingTurnAnnouncement gate and Draw's turn-menu
@@ -7111,7 +7122,7 @@ namespace SagesOfOzvaram
                 {
                     Type = move.AnimationType,
                     From = from,
-                    To = outcome.Target.Position,
+                    To = toPosition,
                     Elapsed = 0f,
                     Duration = travelDuration + holdDuration,
                     TravelDuration = travelDuration,
@@ -7142,6 +7153,26 @@ namespace SagesOfOzvaram
             }
         }
 
+        /// <summary>A misfired hit (Arcane Barrage) that found no unit on its tile hits a tree there, if any - AttackResolver can't see trees.</summary>
+        private void ApplyStrayHitsToTrees(BaseUnit attacker, Move move, List<AttackOutcome> outcomes)
+        {
+            foreach (var outcome in outcomes.Where(o => o.Misfired && o.Target == null && o.MisfireTile.HasValue))
+            {
+                var tree = _trees.FirstOrDefault(t => t.IsActive && t.Tile == outcome.MisfireTile.Value);
+                if (tree == null)
+                    continue;
+                int damage = move.GetDamage(attacker);
+                tree.TakeDamage(damage, move.DamageType);
+                outcome.StrayTreeDamage = damage;
+                if (!tree.IsActive)
+                {
+                    ShowCombatMessage("The Tree falls, dropping a Wood.");
+                    _droppedItems.Add(new DroppedItem(ConsumableCatalog.Wood, _hexGrid.HexToWorld(tree.Tile.col, tree.Tile.row)));
+                    RemoveTree(tree);
+                }
+            }
+        }
+
         private string BuildCombatLogMessage(BaseUnit attacker, Move move, List<AttackOutcome> outcomes)
         {
             if (outcomes.Count == 0)
@@ -7149,12 +7180,26 @@ namespace SagesOfOzvaram
 
             var parts = outcomes.Select(o =>
             {
-                string verb = o.Chained ? "chained to" : "hit";
+                if (o.Misfired)
+                {
+                    string tile = o.MisfireTile.HasValue ? $"({o.MisfireTile.Value.col}, {o.MisfireTile.Value.row})" : "a nearby tile";
+                    string prefix = $"bolt {o.HitNumber} misfired onto {tile}";
+                    if (o.Target == null)
+                        return o.StrayTreeDamage > 0 ? $"{prefix}, hitting a Tree for {o.StrayTreeDamage}" : $"{prefix} - nothing there";
+                    if (!o.Hit)
+                        return $"{prefix}, missing {o.Target.Name}";
+                    return $"{prefix}, hitting {o.Target.Name} for {o.Damage}{(o.Crit ? " (crit!)" : "")}{(o.TargetFainted ? " - fainted!" : "")}";
+                }
+
+                string verb = o.Chained ? "chained to" : o.HitNumber > 0 ? $"bolt {o.HitNumber} hit" : "hit";
                 if (!o.Hit)
-                    return $"missed {o.Target.Name}";
+                    return o.HitNumber > 0 ? $"bolt {o.HitNumber} missed {o.Target.Name}" : $"missed {o.Target.Name}";
+
+                if (o.DamageCalc != null && o.DamageCalc.NoManaToBurn)
+                    return $"{o.Target.Name} has no mana to burn - no damage";
 
                 // A pure status spell (no damage at all, e.g. Stilled Tongue): it either takes or is resisted.
-                if (move.BaseDamage == 0 && o.Damage == 0)
+                if (move.BaseDamage == 0 && move.IntelligenceDivisor == 0f && o.Damage == 0)
                     return o.StatusApplied != null ? $"{o.Target.Name} is {o.StatusApplied}" : $"{o.Target.Name} resists";
 
                 string crit = o.Crit ? " (crit!)" : "";
@@ -7195,6 +7240,10 @@ namespace SagesOfOzvaram
                     terms.Add($"{calc.IntBonus:0.#} (INT {calc.AttackerEffectiveIntelligence}/{calc.IntelligenceDivisor:0.#})");
                 if (calc.SpecialistIntBonus != 0f)
                     terms.Add($"{calc.SpecialistIntBonus:0.#} (specialist INT/{calc.SpecialistIntelligenceDivisor:0.#})");
+                if (calc.DamagePerTargetMP > 0f)
+                    terms.Add(calc.NoManaToBurn
+                        ? "nothing - target has 0 MP"
+                        : $"{calc.TargetMPBonus:0.#} (target MP {calc.TargetMP} x {calc.DamagePerTargetMP:0.##})");
 
                 string line = $"    [dmg calc] vs {o.Target.Name}: {string.Join(" + ", terms)} = {calc.Total}";
                 if (calc.GuardMultiplierApplied)
@@ -8294,7 +8343,9 @@ namespace SagesOfOzvaram
                 else if (_allyTargetModeActive)
                     DrawBottomHint(viewportSize, "Select a target to shield (yourself included) - E to cancel");
                 else if (_skillShotModeActive)
-                    DrawBottomHint(viewportSize, $"Click a tile to aim {_pendingMove?.Name} at - it explodes there, or on the first unit/obstacle in its path - E to cancel");
+                    DrawBottomHint(viewportSize, _pendingMove != null && _pendingMove.TeleportsCaster
+                        ? $"Click an empty tile to teleport to - everything adjacent is hit - E to cancel"
+                        : $"Click a tile to aim {_pendingMove?.Name} at - it explodes there, or on the first unit/obstacle in its path - E to cancel");
                 else if (IsEnchantPickingUnit)
                     DrawBottomHint(viewportSize, "Select a unit whose weapon to enchant (yourself included) - E to cancel");
                 else if (IsEnchantWeaponMenuOpen)
@@ -8727,7 +8778,9 @@ namespace SagesOfOzvaram
                 : $"Crit: {_pendingMove.CritChance * 100f:0}%";
 
             string damageTypeLabel = _pendingMove.DamageType.IsPhysical() ? "Physical" : $"Magical - {_pendingMove.DamageType}";
-            string damageLine = $"Damage: {damage} ({damageTypeLabel})";
+            string damageLine = _pendingMove.IsMultiHit
+                ? $"Damage: {damage} per bolt x {_pendingMove.HitCountMin}-{_pendingMove.HitCountMax} (+/-{_pendingMove.PerHitDamageVariance * 100f:0}% each, {damageTypeLabel})"
+                : $"Damage: {damage} ({damageTypeLabel})";
             if (_pendingMove.HasSecondaryDamage)
                 damageLine += $" + {_pendingMove.GetSecondaryDamage(_playerUnit)} ({(_pendingMove.SecondaryDamageType.IsPhysical() ? "Physical" : "Magical")} - {_pendingMove.SecondaryDamageType})";
             if (_pendingSourceWeapon != null)

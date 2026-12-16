@@ -126,9 +126,9 @@ namespace SagesOfOzvaram.Combat
 
             // Fresh rain the same Turn things would have dried: no need to dry them - the new rain
             // keeps them soaked.
-            if (CanRain && _random.NextDouble() < RainChance)
+            if (CanRain && Dice.Chance(_random, RainChance, "Weather: does rain start"))
             {
-                StartRain(_random.Next(1, MaxRainTurns + 1));
+                StartRain(Dice.Range(_random, 1, MaxRainTurns, "Weather: rain duration (turns)"));
                 return WeatherChange.RainStarted;
             }
 
@@ -160,7 +160,7 @@ namespace SagesOfOzvaram.Combat
         {
             Current = WeatherType.Clear;
             RainTurnsRemaining = 0;
-            CooldownTurnsRemaining = _random.Next(1, MaxCooldownTurns + 1);
+            CooldownTurnsRemaining = Dice.Range(_random, 1, MaxCooldownTurns, "Weather: dry spell before rain can return (turns)");
             MudTurnsRemaining = MudLingerTurns;
             WetTurnsRemaining = WetLingerTurns;
         }
