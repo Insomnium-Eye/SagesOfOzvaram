@@ -1,0 +1,451 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Input;
+using SagesOfOzvaram.Combat;
+using SagesOfOzvaram.Objects;
+using SagesOfOzvaram.Units;
+
+namespace SagesOfOzvaram
+{
+    /// <summary>
+    /// Two systems, first used by Fireball:
+    ///
+    /// CHANNELING (Move.ChannelOtherUnitTurns): the caster picks a target tile, pays AP/MP right
+    /// away, and its turn ends. It is "Channeling" until either that many OTHER units' turns have
+    /// ended, or its own next turn starts - then the move goes off at the start of that next unit
+    /// turn. Stun, Deep Sleep, Silence or death cancels it; the MP is lost.
+    ///
+    /// TRAVELING PROJECTILES (Move.Projectile): a projectile on the map that moves along a line to
+    /// the chosen tile - InitialTiles the moment it's released, then TilesPerTurn at the start of
+    /// every OTHER unit's turn (not the caster's). It explodes on reaching that tile, or earlier
+    /// on entering a tile holding a unit or something solid - and also if a unit walks into it.
+    /// </summary>
+    public partial class Game1
+    {
+        private const string ChannelingStatusName = "Channeling";
+
+        private sealed class ChannelState
+        {
+            public BaseUnit Caster;
+            public Move Move;
+            public (int col, int row) TargetTile;
+            public int OtherTurnsEnded;
+            public bool Ready;
+        }
+
+        private sealed class TravelingProjectile
+        {
+            public BaseUnit Caster;
+            public Move Move;
+            public (int col, int row) Tile;
+            public (int col, int row) TargetTile;
+            public List<(int col, int row)> Path;
+            public int PathIndex = -1; // index into Path of Tile; -1 = still at the launch tile
+            public Vector2 DrawPosition;
+        }
+
+        private sealed class ExplosionFlash
+        {
+            public (int col, int row) Center;
+            public int Radius;
+            public float TimeLeft;
+        }
+
+        private const float ExplosionFlashSeconds = 0.7f;
+
+        private readonly List<ChannelState> _channels = new List<ChannelState>();
+        private readonly List<TravelingProjectile> _projectiles = new List<TravelingProjectile>();
+        private readonly List<ExplosionFlash> _explosionFlashes = new List<ExplosionFlash>();
+
+        // Skill-shot targeting: pick any tile within Range (not a unit).
+        private bool _skillShotModeActive;
+        private HashSet<(int col, int row)> _skillShotValidTiles = new HashSet<(int col, int row)>();
+
+        /// <summary>True for a card cast through skill-shot targeting (a projectile and/or a channel) rather than the normal paths.</summary>
+        private static bool SpellIsSkillShot(SpellCard card) => card.Effect.Projectile != null;
+
+        private void HookChannelingEvents()
+        {
+            _turnSystem.UnitTurnEnded += CountChannelTurn;
+            _turnSystem.UnitTurnStarted += OnUnitTurnStartedChannelsAndProjectiles;
+            _turnSystem.UnitTurnEnded += TickSilence;
+        }
+
+        private static readonly Random SilenceRandom = new Random();
+
+        /// <summary>End of a Silenced unit's own turn: it has now served one more turn. Below the cap, a coin flip keeps it Silenced; otherwise it wears off.</summary>
+        private void TickSilence(BaseUnit unit)
+        {
+            var silence = unit.StatusEffects.FirstOrDefault(e => e.Name == StatusEffect.SilencedName);
+            if (silence == null)
+                return;
+
+            silence.TurnsServed++;
+            bool continues = silence.TurnsServed < StatusEffect.MaxSilenceTurns && SilenceRandom.Next(2) == 0;
+            if (continues)
+            {
+                ShowCombatMessage($"{unit.Name} is still Silenced (turn {silence.TurnsServed} of up to {StatusEffect.MaxSilenceTurns}).");
+                return;
+            }
+            unit.RemoveStatusEffect(StatusEffect.SilencedName);
+            ShowCombatMessage($"{unit.Name} can speak again - the Silence wears off.");
+        }
+
+        private void ClearChannelsAndProjectiles()
+        {
+            _channels.Clear();
+            _projectiles.Clear();
+            _explosionFlashes.Clear();
+            _skillShotModeActive = false;
+            _skillShotValidTiles.Clear();
+        }
+
+        // ------------------------------------------------------------ Casting
+
+        private void CastSkillShot(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            _skillShotValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, range)
+                .Where(h => h != casterHex && _hexGrid.IsInBounds(h.col, h.row))
+                .ToHashSet();
+
+            _pendingMove = move;
+            _pendingSpellCard = card;
+            _cardMenuActive = false;
+            _skillShotModeActive = true;
+        }
+
+        private void HandleSkillShotInput(KeyboardState keyboardState, MouseState mouseState)
+        {
+            if (keyboardState.IsKeyDown(Keys.E) && !_previousKeyboardState.IsKeyDown(Keys.E))
+            {
+                CancelSkillShot(returnToCardMenu: true);
+                return;
+            }
+
+            if (mouseState.LeftButton != ButtonState.Pressed || _previousMouseState.LeftButton != ButtonState.Released)
+                return;
+
+            var viewportSize = new Vector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
+            var clickedHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
+            if (_skillShotValidTiles.Contains(clickedHex))
+                ConfirmSkillShot(clickedHex);
+        }
+
+        private void ConfirmSkillShot((int col, int row) targetTile)
+        {
+            var caster = _playerUnit;
+            var move = _pendingMove;
+            caster.SpendAP(caster.GetEffectiveAPCost(move, null));
+            caster.CurrentMP = Math.Max(0, caster.CurrentMP - move.MPCost);
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+            CancelSkillShot(returnToCardMenu: false);
+
+            if (!move.IsChanneled)
+            {
+                LaunchProjectile(caster, move, targetTile);
+                return;
+            }
+
+            _channels.Add(new ChannelState { Caster = caster, Move = move, TargetTile = targetTile });
+            caster.ApplyStatusEffect(new StatusEffect
+            {
+                Name = ChannelingStatusName,
+                Type = StatusEffectType.Neutral,
+                TurnsRemaining = -1,
+                Source = caster,
+            });
+            ShowCombatMessage($"{caster.Name} begins channeling {move.Name}! It goes off after {move.ChannelOtherUnitTurns} other turns, or at the start of their next turn.");
+
+            // Channeling takes the rest of the caster's turn.
+            _turnMenuActive = false;
+            _turnSystem.NextUnit();
+        }
+
+        private void CancelSkillShot(bool returnToCardMenu)
+        {
+            _skillShotModeActive = false;
+            _skillShotValidTiles.Clear();
+            _pendingMove = null;
+            _pendingSpellCard = null;
+            if (returnToCardMenu)
+            {
+                _cardMenuActive = true;
+            }
+            else
+            {
+                _turnMenuIndex = 0;
+                _turnMenuActive = true;
+            }
+        }
+
+        // ------------------------------------------------------------ Turn hooks
+
+        private void CountChannelTurn(BaseUnit unitWhoseTurnEnded)
+        {
+            foreach (var channel in _channels)
+            {
+                if (unitWhoseTurnEnded == channel.Caster)
+                    continue;
+                channel.OtherTurnsEnded++;
+                if (channel.OtherTurnsEnded >= channel.Move.ChannelOtherUnitTurns)
+                    channel.Ready = true;
+            }
+        }
+
+        private void OnUnitTurnStartedChannelsAndProjectiles(BaseUnit unit)
+        {
+            CheckChannelInterruptions();
+
+            // Projectiles already on the map move first, so one released this very turn start
+            // doesn't also take its first 1-tile step.
+            foreach (var projectile in _projectiles.ToList())
+            {
+                if (unit == projectile.Caster)
+                    continue;
+                for (int i = 0; i < projectile.Move.Projectile.TilesPerTurn && _projectiles.Contains(projectile); i++)
+                    StepProjectile(projectile);
+            }
+
+            foreach (var channel in _channels.ToList())
+            {
+                if (!channel.Ready && unit != channel.Caster)
+                    continue;
+                _channels.Remove(channel);
+                channel.Caster.RemoveStatusEffect(ChannelingStatusName);
+                ShowCombatMessage($"{channel.Caster.Name} releases {channel.Move.Name}!");
+                LaunchProjectile(channel.Caster, channel.Move, channel.TargetTile);
+            }
+        }
+
+        /// <summary>Stun, Deep Sleep, Silence or death breaks a channel. Checked every frame and at each turn start.</summary>
+        private void CheckChannelInterruptions()
+        {
+            foreach (var channel in _channels.ToList())
+            {
+                var caster = channel.Caster;
+                string reason = !caster.IsAlive ? "falls"
+                    : caster.IsStunned ? "is stunned"
+                    : caster.IsAsleep ? "falls asleep"
+                    : caster.IsSilenced ? "is silenced"
+                    : null;
+                if (reason == null)
+                    continue;
+                _channels.Remove(channel);
+                caster.RemoveStatusEffect(ChannelingStatusName);
+                ShowCombatMessage($"{caster.Name} {reason} - the {channel.Move.Name} fizzles out!");
+            }
+        }
+
+        /// <summary>Per frame while Playing: channel interruptions, a unit walking into a projectile, and fading explosion flashes.</summary>
+        private void UpdateChannelsAndProjectiles(float deltaSeconds)
+        {
+            CheckChannelInterruptions();
+
+            foreach (var projectile in _projectiles.ToList())
+            {
+                if (projectile.PathIndex >= 0 && _units.Any(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == projectile.Tile))
+                    Explode(projectile, projectile.Tile);
+            }
+
+            foreach (var projectile in _projectiles)
+            {
+                var target = _hexGrid.HexToWorld(projectile.Tile.col, projectile.Tile.row);
+                projectile.DrawPosition = Vector2.Lerp(projectile.DrawPosition, target, 1f - (float)Math.Exp(-8f * deltaSeconds));
+            }
+
+            foreach (var flash in _explosionFlashes)
+                flash.TimeLeft -= deltaSeconds;
+            _explosionFlashes.RemoveAll(f => f.TimeLeft <= 0f);
+        }
+
+        // ------------------------------------------------------------ Projectile
+
+        private void LaunchProjectile(BaseUnit caster, Move move, (int col, int row) targetTile)
+        {
+            var origin = _hexGrid.WorldToHex(caster.Position);
+            int distance = _hexGrid.GetDistance(origin.col, origin.row, targetTile.col, targetTile.row);
+            var projectile = new TravelingProjectile
+            {
+                Caster = caster,
+                Move = move,
+                Tile = origin,
+                TargetTile = targetTile,
+                Path = _hexGrid.GetHexesOnLineThroughTarget(origin.col, origin.row, targetTile.col, targetTile.row, distance),
+                DrawPosition = caster.Position,
+            };
+            _projectiles.Add(projectile);
+
+            if (projectile.Path.Count == 0)
+            {
+                Explode(projectile, origin);
+                return;
+            }
+
+            for (int i = 0; i < move.Projectile.InitialTiles && _projectiles.Contains(projectile); i++)
+                StepProjectile(projectile);
+        }
+
+        /// <summary>Move one tile along the path; explode on a unit, something solid, or the target tile.</summary>
+        private void StepProjectile(TravelingProjectile projectile)
+        {
+            if (projectile.PathIndex + 1 >= projectile.Path.Count)
+            {
+                Explode(projectile, projectile.Tile);
+                return;
+            }
+
+            projectile.PathIndex++;
+            var next = projectile.Path[projectile.PathIndex];
+            if (!_hexGrid.IsInBounds(next.col, next.row))
+            {
+                Explode(projectile, projectile.Tile);
+                return;
+            }
+
+            projectile.Tile = next;
+            bool hitsUnit = _units.Any(u => u.IsAlive && _hexGrid.WorldToHex(u.Position) == next);
+            if (hitsUnit || IsSolidForProjectile(next) || next == projectile.TargetTile)
+                Explode(projectile, next);
+        }
+
+        private bool IsSolidForProjectile((int col, int row) hex)
+        {
+            var tile = _map.GetTile(hex.col, hex.row);
+            if (tile != null && !tile.Passable)
+                return true;
+            if (_trees.Any(t => t.IsActive && t.Tile == hex))
+                return true;
+            return tile != null && tile.Objects.Any(o => o.Blocking);
+        }
+
+        private void Explode(TravelingProjectile projectile, (int col, int row) center)
+        {
+            _projectiles.Remove(projectile);
+            var spec = projectile.Move.Projectile;
+            var move = projectile.Move;
+
+            var hits = _units
+                .Where(u => u.IsAlive)
+                .Select(u => (Unit: u, Distance: _hexGrid.GetDistance(center.col, center.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row)))
+                .Where(x => x.Distance <= spec.ExplosionRadius)
+                .Select(x => x.Distance <= spec.ExplosionInnerRadius
+                    ? (x.Unit, 1f, spec.InnerStatusChance)
+                    : (x.Unit, spec.OuterDamageMultiplier, spec.OuterStatusChance))
+                .ToList();
+
+            var outcomes = AttackResolver.ResolveExplosion(projectile.Caster, move, hits, _hexGrid, _map, _units);
+            foreach (var outcome in outcomes.Where(o => o.Hit))
+                SpawnDamageNumber(outcome.Target, outcome.Damage);
+
+            if (spec.PlacesFlames)
+            {
+                foreach (var hex in _hexGrid.GetHexesInRadius(center.col, center.row, spec.ExplosionRadius))
+                {
+                    if (!_hexGrid.IsInBounds(hex.col, hex.row))
+                        continue;
+                    TryIgniteTree(hex.col, hex.row, 1f);
+                    PlaceFlame(hex.col, hex.row);
+                }
+            }
+
+            _explosionFlashes.Add(new ExplosionFlash { Center = center, Radius = spec.ExplosionRadius, TimeLeft = ExplosionFlashSeconds });
+            string message = outcomes.Count > 0
+                ? BuildCombatLogMessage(projectile.Caster, move, outcomes).Replace($" used {move.Name}:", $"'s {move.Name} explodes:")
+                : $"{projectile.Caster.Name}'s {move.Name} explodes, but nobody is caught in the blast.";
+            ShowCombatMessage(message, BuildDamageCalcLines(move, outcomes));
+        }
+
+        /// <summary>
+        /// Sets a tile alight with a FlameTile: grass burns as usual (TryIgniteTile, direct fire);
+        /// any other open ground gets a FlameTile with no grass under it, so it simply burns out.
+        /// Water and impassable tiles never hold flames.
+        /// </summary>
+        private void PlaceFlame(int col, int row)
+        {
+            var tile = _map.GetTile(col, row);
+            if (tile == null || !tile.Passable || tile.Type == "water" || _flameTiles.Any(f => f.Tile == (col, row)))
+                return;
+            if (_grassPatches.Any(g => g.Tile == (col, row)))
+            {
+                TryIgniteTile(col, row, directFire: true);
+                return;
+            }
+            _flameTiles.Add(new FlameTile((col, row), FlameTileDurationTurns));
+        }
+
+        // ------------------------------------------------------------ Drawing
+
+        /// <summary>World-space: skill-shot targeting, channel target markers, projectiles, explosion flashes. Call inside the camera-transformed batch.</summary>
+        private void DrawChannelsAndProjectiles(Vector2 viewportSize, MouseState mouseState)
+        {
+            if (_skillShotModeActive)
+            {
+                var hoveredHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
+                foreach (var hex in _skillShotValidTiles)
+                    DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(255, 140, 40, 45), new Color(255, 160, 60, 90));
+
+                if (_skillShotValidTiles.Contains(hoveredHex) && _pendingMove?.Projectile != null)
+                {
+                    var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+                    int distance = _hexGrid.GetDistance(casterHex.col, casterHex.row, hoveredHex.col, hoveredHex.row);
+                    foreach (var hex in _hexGrid.GetHexesOnLineThroughTarget(casterHex.col, casterHex.row, hoveredHex.col, hoveredHex.row, distance))
+                        DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(255, 170, 60, 90), new Color(255, 200, 90, 160));
+                    foreach (var hex in _hexGrid.GetHexesInRadius(hoveredHex.col, hoveredHex.row, _pendingMove.Projectile.ExplosionRadius))
+                        if (_hexGrid.IsInBounds(hex.col, hex.row))
+                            DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(255, 60, 20, 50), new Color(255, 90, 40, 110));
+                    DrawHexFilled(_hexGrid.HexToWorld(hoveredHex.col, hoveredHex.row), new Color(255, 60, 20, 170), Color.White);
+                }
+            }
+
+            foreach (var channel in _channels)
+                DrawHexFilled(_hexGrid.HexToWorld(channel.TargetTile.col, channel.TargetTile.row), new Color(255, 60, 20, 60), new Color(255, 80, 40, 220));
+
+            foreach (var projectile in _projectiles)
+            {
+                DrawHexFilled(_hexGrid.HexToWorld(projectile.TargetTile.col, projectile.TargetTile.row), new Color(255, 60, 20, 60), new Color(255, 80, 40, 220));
+                for (int i = projectile.PathIndex + 1; i < projectile.Path.Count; i++)
+                {
+                    var p = _hexGrid.HexToWorld(projectile.Path[i].col, projectile.Path[i].row);
+                    _spriteBatch.Draw(_whitePixel, new Rectangle((int)p.X - 2, (int)p.Y - 2, 4, 4), new Color(255, 170, 60, 200));
+                }
+                DrawFireballSprite(projectile.DrawPosition);
+            }
+
+            foreach (var flash in _explosionFlashes)
+            {
+                float t = flash.TimeLeft / ExplosionFlashSeconds;
+                foreach (var hex in _hexGrid.GetHexesInRadius(flash.Center.col, flash.Center.row, flash.Radius))
+                {
+                    if (!_hexGrid.IsInBounds(hex.col, hex.row))
+                        continue;
+                    int d = _hexGrid.GetDistance(flash.Center.col, flash.Center.row, hex.col, hex.row);
+                    float falloff = 1f - d / (float)(flash.Radius + 1);
+                    DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(255, 150, 40) * (0.75f * t * falloff), Color.Transparent);
+                }
+            }
+        }
+
+        private void DrawFireballSprite(Vector2 center)
+        {
+            float pulse = 1f + 0.12f * (float)Math.Sin(Environment.TickCount / 90.0);
+            foreach (var (size, color) in new[] { (22, new Color(200, 40, 10, 200)), (16, new Color(255, 110, 20, 230)), (9, new Color(255, 220, 90, 255)) })
+            {
+                int s = (int)(size * pulse);
+                _spriteBatch.Draw(_whitePixel, new Rectangle((int)center.X - s / 2, (int)center.Y - s / 2, s, s), color);
+            }
+        }
+    }
+}

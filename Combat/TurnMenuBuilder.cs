@@ -51,7 +51,7 @@ namespace SagesOfOzvaram.Combat
                 else
                 {
                     if (unit.CurrentAP >= RaceAttacks.RoachlinSyphon.APCost && unit.CurrentMP >= RaceAttacks.RoachlinSyphon.MPCost)
-                        options.Add(new TurnMenuOption { Id = "Syphon", Label = "Syphon" });
+                        options.Add(new TurnMenuOption { Id = "Syphon", Label = unit.IsSilenced ? "Syphon (Silenced)" : "Syphon" });
                     bool canGuardWhilePinning = unit.CurrentAP >= unit.GuardAPCost;
                     options.Add(new TurnMenuOption { Id = "End", Label = canGuardWhilePinning ? "Guard" : "End" });
                 }
@@ -72,7 +72,7 @@ namespace SagesOfOzvaram.Combat
             // Layered on top of that is a real check that the class has any spells to begin with
             // (SpellCatalog.GetSpellsForClass) rather than just assuming every HeroClass does.
             if (unit.Class != HeroClass.None && SpellCatalog.GetSpellsForClass(unit.Class).Count > 0)
-                options.Add(new TurnMenuOption { Id = "Cards", Label = "Cards" });
+                options.Add(new TurnMenuOption { Id = "Cards", Label = unit.IsSilenced ? "Cards (Silenced)" : "Cards" });
 
             // Abilities: granted innately by Rank/Race/unit identity (see Combat.AbilityCatalog),
             // NOT drawn/equipped - its own category, distinct from Attack/Cards/Items. Shown only
@@ -85,7 +85,7 @@ namespace SagesOfOzvaram.Combat
             bool hasAffordableAbility = AbilityCatalog.GetAbilitiesFor(unit, isStandingOnGrass)
                 .Any(ability => unit.GetEffectiveAPCost(ability, null) <= unit.CurrentAP && ability.MPCost <= unit.CurrentMP);
             if (hasAffordableAbility)
-                options.Add(new TurnMenuOption { Id = "Abilities", Label = "Abilities" });
+                options.Add(new TurnMenuOption { Id = "Abilities", Label = unit.IsSilenced ? "Abilities (Silenced)" : "Abilities" });
 
             // Items: shown once the unit actually has something to manage - a weapon in
             // Inventory, a consumable (e.g. a potion from Conjure Potions), or (once it exists)

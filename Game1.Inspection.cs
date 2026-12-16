@@ -91,6 +91,9 @@ namespace SagesOfOzvaram
                 AddConditions(line, conditions);
                 objects.Add(line);
             }
+            foreach (var projectile in _projectiles.Where(p => p.Tile == hex))
+                objects.Add(Bullet().Add(projectile.Move.Name, RichColors.Bad, ProjectileTooltip(projectile))
+                    .Add($" (cast by {projectile.Caster.Name})", RichColors.Muted));
             foreach (var flame in _flameTiles.Where(f => f.Tile == hex))
                 objects.Add(Bullet().Add("Flames", RichColors.Bad, FlamesTooltip(flame))
                     .Add($" ({flame.TurnsRemaining} turn{(flame.TurnsRemaining == 1 ? "" : "s")} left)"));
@@ -186,6 +189,28 @@ namespace SagesOfOzvaram
             .Line("This tree is on fire.")
             .Modifier($"Takes {TreeBurnDamagePerTick} damage each round", false)
             .Line("Rain or water puts it out.", RichColors.Muted);
+
+        /// <summary>A traveling projectile on the map (e.g. Fireball): what it is, where it's going, and what its explosion will do.</summary>
+        private Tooltip ProjectileTooltip(TravelingProjectile projectile)
+        {
+            var move = projectile.Move;
+            var spec = move.Projectile;
+            int damage = move.GetDamage(projectile.Caster);
+            int outerDamage = (int)Math.Round(damage * spec.OuterDamageMultiplier);
+            int tilesLeft = projectile.Path.Count - 1 - projectile.PathIndex;
+
+            var tip = new Tooltip(move.Name, RichColors.Bad)
+                .Line("A slow ball of fire drifting toward its target. It explodes when it reaches that tile, or the moment it touches a unit or obstacle.")
+                .Line(new RichLine().Add("Damage: ", RichColors.Muted).Add($"{damage} ").Add(move.DamageType.ToString(), DamageTypeColor(move.DamageType), DamageTypeTooltip(move.DamageType, null))
+                    .Add($" within {spec.ExplosionInnerRadius} tiles, {outerDamage} up to {spec.ExplosionRadius}", RichColors.Muted));
+            if (move.InflictsStatusEffect != null)
+                tip.Line(new RichLine().Add("Afflictions: ", RichColors.Muted).Add(move.InflictsStatusEffect, RichColors.Bad)
+                    .Add($" - {spec.InnerStatusChance * 100f:0}% near, {spec.OuterStatusChance * 100f:0}% far", RichColors.Muted));
+            if (spec.PlacesFlames)
+                tip.Modifier("Sets the blast area alight", false);
+            tip.Line($"Moves {spec.TilesPerTurn} tile per turn - {tilesLeft} tile{(tilesLeft == 1 ? "" : "s")} from its target. Cast by {projectile.Caster.Name}.", RichColors.Muted);
+            return tip;
+        }
 
         private Tooltip FlamesTooltip(FlameTile flame) => new Tooltip("Flames", RichColors.Bad)
             .Line("Burning ground. Each round:")
@@ -475,6 +500,8 @@ namespace SagesOfOzvaram
                 StatusEffect.WetName => "Soaked by rain or water. Fire hurts less, Electric hurts more, and fire can't take hold.",
                 StatusEffect.MuddyName => "Bogged down in mud: slower and easier to hit.",
                 "Guarding" => "Braced against attacks until its next turn.",
+                StatusEffect.SilencedName => "Can't cast spells or use abilities (Summon Portal, Consume Grass, Syphon...). Attacks and items still work. At the end of each of its turns, a coin flip decides whether it lasts another turn - 4 turns at most.",
+                "Channeling" => "Gathering power for a channeled spell. Stun, Sleep or Silence will break it, wasting the MP.",
                 StatusEffect.IceNovaName => "Chilled by a wave of frost: a little slower and a little easier to hit.",
                 "Knocked Down" => "Flat on the ground. Must spend AP to stand up before moving, and its attacks are far less accurate.",
                 "Poisoned" => "Poison in the blood saps HP every turn.",
@@ -578,7 +605,7 @@ namespace SagesOfOzvaram
                 if (move.CritChance > 0f)
                     tip.Line(new RichLine().Add("Critical: ", RichColors.Muted).Add($"{move.CritChance * 100f:0}% chance, x{move.CritMultiplier:0.##} damage"));
             }
-            if (move.InflictsStatusEffect != null)
+            if (move.InflictsStatusEffect != null && move.Projectile == null)
             {
                 string duration = move.StatusDurationTurns > 0 ? $" for {move.StatusDurationTurns} turns" : "";
                 tip.Modifier($"{move.StatusEffectChance * 100f:0}% chance to inflict {move.InflictsStatusEffect}{duration}{AfflictionScalingNote(move.StatusEffectChance, move.DamageType)}", null);
@@ -590,6 +617,16 @@ namespace SagesOfOzvaram
             if (move.GrantedAP > 0) tip.Modifier($"Grants {move.GrantedAP} AP", true);
             if (move.KnockbackBase > 0) tip.Modifier($"Knocks the target back {move.KnockbackBase} tile{(move.KnockbackBase == 1 ? "" : "s")}", null);
             if (move.IgnitesGrassInRadius) tip.Modifier("Sets grass in the area alight", null);
+            if (move.IsChanneled)
+                tip.Modifier($"Channeled: {move.ChannelOtherUnitTurns} turns (MP spent up front)", null);
+            if (move.Projectile != null)
+            {
+                var p = move.Projectile;
+                tip.Modifier($"Slow projectile: {p.InitialTiles} tiles, then {p.TilesPerTurn} per turn", null);
+                tip.Modifier($"Blast radius {p.ExplosionRadius}{(p.PlacesFlames ? ", leaves flames" : "")}", null);
+                if (move.InflictsStatusEffect != null)
+                    tip.Modifier($"{move.InflictsStatusEffect}: {p.InnerStatusChance * 100f:0}% near, {p.OuterStatusChance * 100f:0}% far", null);
+            }
             if (move.Chains) tip.Modifier($"Chains {move.ChainJumpsMin}-{move.ChainJumpsMax} times to units within {move.ChainRange} tiles of the last hit, for {move.ChainDamageMultiplier * 100f:0}% damage (allies too). Arcs are Unavoidable", null);
             tip.Line($"From: {(weapon != null ? weapon.Name : unit.Race.DisplayName() + " (race)")}", RichColors.Muted);
             return tip;

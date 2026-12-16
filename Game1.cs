@@ -834,6 +834,7 @@ namespace SagesOfOzvaram
             EnsurePlayerHandInitialized();
 
             _turnSystem = new TurnSystem(_units);
+            HookChannelingEvents();
             _turnSystem.UnitTurnStarted += LogUnitTurnDivider;
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
@@ -867,6 +868,7 @@ namespace SagesOfOzvaram
             _coneAimingModeActive = false;
             _teleportModeActive = false;
             _allyTargetModeActive = false;
+            _skillShotModeActive = false;
             _enchantModeActive = false;
             _enchantTargetUnit = null;
             _tameBeastModeActive = false;
@@ -877,6 +879,7 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            ClearChannelsAndProjectiles();
             SeedMapObjects();
             _droppedItems.Clear();
             _summonPlacementModeActive = false;
@@ -947,6 +950,7 @@ namespace SagesOfOzvaram
             GenerateClassDecks();
 
             _turnSystem = new TurnSystem(_units);
+            HookChannelingEvents();
             _turnSystem.UnitTurnStarted += LogUnitTurnDivider;
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += CheckWildAnimalSpawn;
@@ -982,6 +986,7 @@ namespace SagesOfOzvaram
             _coneAimingModeActive = false;
             _teleportModeActive = false;
             _allyTargetModeActive = false;
+            _skillShotModeActive = false;
             _enchantModeActive = false;
             _enchantTargetUnit = null;
             _tameBeastModeActive = false;
@@ -992,6 +997,7 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            ClearChannelsAndProjectiles();
             SeedMapObjects();
             _droppedItems.Clear();
             _summonPlacementModeActive = false;
@@ -1059,6 +1065,7 @@ namespace SagesOfOzvaram
             _coneAimingModeActive = false;
             _teleportModeActive = false;
             _allyTargetModeActive = false;
+            _skillShotModeActive = false;
             _enchantModeActive = false;
             _enchantTargetUnit = null;
             _tameBeastModeActive = false;
@@ -1069,6 +1076,7 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            ClearChannelsAndProjectiles();
             // Open World has no combat/fire/Consume Grass at all (see Objects.GrassPatch's own
             // doc comment) - no SeedMapObjects call here, just drop whatever Arena/Test Mode left
             // behind rather than carrying it over into a mode that can never interact with it
@@ -1572,6 +1580,7 @@ namespace SagesOfOzvaram
                 // adding a generic "what does this species drop" field nothing else needs yet.
                 // Rain -> Wet, standing on Mud -> Muddy (see ApplyWeatherToUnits for why per-frame).
                 ApplyWeatherToUnits();
+                UpdateChannelsAndProjectiles((float)gameTime.ElapsedGameTime.TotalSeconds);
 
                 foreach (var deadBeast in _units.Where(u => !u.IsAlive && u.Factions.Contains(Faction.Wild)))
                 {
@@ -1781,6 +1790,7 @@ namespace SagesOfOzvaram
                                 _coneAimingModeActive = false;
                                 _teleportModeActive = false;
                                 _allyTargetModeActive = false;
+                                _skillShotModeActive = false;
                                 _enchantModeActive = false;
                                 _enchantTargetUnit = null;
                                 _tameBeastModeActive = false;
@@ -1824,6 +1834,7 @@ namespace SagesOfOzvaram
                                     _coneAimingModeActive = false;
                                     _teleportModeActive = false;
                                     _allyTargetModeActive = false;
+                                    _skillShotModeActive = false;
                                     _enchantModeActive = false;
                                     _enchantTargetUnit = null;
                                     _tameBeastModeActive = false;
@@ -1949,6 +1960,10 @@ namespace SagesOfOzvaram
                         {
                             HandleEnchantInput(keyboardState, mouseState);
                         }
+                        else if (_skillShotModeActive)
+                        {
+                            HandleSkillShotInput(keyboardState, mouseState);
+                        }
                         else if (_tameBeastModeActive)
                         {
                             HandleTameBeastInput(keyboardState, mouseState);
@@ -2018,6 +2033,7 @@ namespace SagesOfOzvaram
                         _coneAimingModeActive = false;
                         _teleportModeActive = false;
                         _allyTargetModeActive = false;
+                        _skillShotModeActive = false;
                         _enchantModeActive = false;
                         _enchantTargetUnit = null;
                         _tameBeastModeActive = false;
@@ -2296,6 +2312,7 @@ namespace SagesOfOzvaram
                 EnsurePlayerHandInitialized();
 
                 _turnSystem = new TurnSystem(_units);
+                HookChannelingEvents();
                 _turnSystem.UnitTurnStarted += LogUnitTurnDivider;
                 _turnSystem.UnitTurnStarted += LogUnitAggro;
                 _turnSystem.UnitTurnStarted += ApplyManaAuras;
@@ -2789,6 +2806,10 @@ namespace SagesOfOzvaram
                 {
                     OpenMovementMode();
                 }
+            }
+            else if ((optionId == "Cards" || optionId == "Abilities" || optionId == "Syphon") && _playerUnit.IsSilenced)
+            {
+                ShowCombatMessage($"{_playerUnit.Name} is Silenced - no spells or abilities until it wears off. Attacks and items still work.");
             }
             else if (optionId == "Cards")
             {
@@ -4273,7 +4294,7 @@ namespace SagesOfOzvaram
         /// mode in the game now behaves identically: wherever the cursor is, the camera already is.
         /// </summary>
         private bool IsTargetingModeActive =>
-            _targetingModeActive || _coneAimingModeActive || _teleportModeActive || _allyTargetModeActive || IsEnchantPickingUnit ||
+            _targetingModeActive || _coneAimingModeActive || _teleportModeActive || _allyTargetModeActive || IsEnchantPickingUnit || _skillShotModeActive ||
             _tameBeastModeActive || _trapPlacementModeActive || _leapModeActive || _releaseModeActive ||
             _summonPlacementModeActive || _portalPlacementModeActive;
 
@@ -5016,8 +5037,10 @@ namespace SagesOfOzvaram
             // its tuft.
             foreach (var expiring in _flameTiles.Where(f => f.TurnsRemaining <= 0))
             {
+                // Only burned grass turns to dirt - flames on other ground (e.g. a Fireball's
+                // blast on stone) just burn out and leave the tile as it was.
                 var tile = _map.GetTile(expiring.Tile.col, expiring.Tile.row);
-                if (tile != null)
+                if (tile != null && (expiring.BurningGrass != null || tile.Type == "grass"))
                     tile.Type = "dirt";
             }
             _flameTiles.RemoveAll(f => f.TurnsRemaining <= 0);
@@ -5750,6 +5773,7 @@ namespace SagesOfOzvaram
         private void CancelAllyTarget(bool returnToCardMenu = true)
         {
             _allyTargetModeActive = false;
+            _skillShotModeActive = false;
             _enchantModeActive = false;
             _enchantTargetUnit = null;
             _pendingMove = null;
@@ -6736,6 +6760,8 @@ namespace SagesOfOzvaram
         /// </summary>
         private bool TryAiSummon(BaseUnit aiUnit)
         {
+            if (aiUnit.IsSilenced)
+                return false; // summon cards are spells
             var hand = EnsureHandInitialized(aiUnit.Class);
             var summonCards = hand.OfType<SummonCard>().ToList();
             if (summonCards.Count == 0)
@@ -6861,6 +6887,8 @@ namespace SagesOfOzvaram
                     CastBeastBond(spellCard);
                 else if (spellCard.Effect.IsEnchantWeapon)
                     CastEnchantWeapon(spellCard);
+                else if (SpellIsSkillShot(spellCard))
+                    CastSkillShot(spellCard);
                 else if (spellCard.Effect.IsTameBeast)
                     CastTameBeast(spellCard);
                 else if (spellCard.Effect.IsPlaceTrap)
@@ -7124,6 +7152,10 @@ namespace SagesOfOzvaram
                 string verb = o.Chained ? "chained to" : "hit";
                 if (!o.Hit)
                     return $"missed {o.Target.Name}";
+
+                // A pure status spell (no damage at all, e.g. Stilled Tongue): it either takes or is resisted.
+                if (move.BaseDamage == 0 && o.Damage == 0)
+                    return o.StatusApplied != null ? $"{o.Target.Name} is {o.StatusApplied}" : $"{o.Target.Name} resists";
 
                 string crit = o.Crit ? " (crit!)" : "";
                 string status = o.StatusApplied != null ? $", inflicting {o.StatusApplied}" : "";
@@ -7789,6 +7821,7 @@ namespace SagesOfOzvaram
             }
 
             DrawEnchantTargetHighlights(viewportSize, mouseState);
+            DrawChannelsAndProjectiles(viewportSize, mouseState);
 
             // Tame Beast targeting - every tameable candidate highlighted amber/gold (distinct
             // from attack's red and ally-shield's green - this is neither hostile nor an ally
@@ -8260,6 +8293,8 @@ namespace SagesOfOzvaram
                     DrawBottomHint(viewportSize, "Click a highlighted tile to blink there - E to cancel");
                 else if (_allyTargetModeActive)
                     DrawBottomHint(viewportSize, "Select a target to shield (yourself included) - E to cancel");
+                else if (_skillShotModeActive)
+                    DrawBottomHint(viewportSize, $"Click a tile to aim {_pendingMove?.Name} at - it explodes there, or on the first unit/obstacle in its path - E to cancel");
                 else if (IsEnchantPickingUnit)
                     DrawBottomHint(viewportSize, "Select a unit whose weapon to enchant (yourself included) - E to cancel");
                 else if (IsEnchantWeaponMenuOpen)

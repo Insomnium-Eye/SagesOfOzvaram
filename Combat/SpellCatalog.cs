@@ -194,13 +194,28 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard Fireball = new SpellCard(
             "Fireball",
-            "A devastating orb of fire hurled at a distant target, exploding on impact - the sorcerer's signature high-damage nuke.",
+            "Channel for 3 turns, then launch a slow fireball at a tile. It explodes on impact: heavy Fire damage, burns, and flames in a wide area.",
             HeroClass.Sorcerer,
+            // Heavy, high INT scaling: 14 + INT/1.5. Never misses (the explosion just lands).
             new Move("Fireball", "Fire given form and hurled with intent.",
-                apCost: 1, mpCost: 6, range: 5, baseAccuracy: 0.80f, baseDamage: 12,
-                intelligenceDivisor: 2f, damageType: DamageType.Fire,
-                inflictsStatusEffect: "Weak Burning", statusEffectChance: 0.25f, statusDurationTurns: 3,
-                animationType: AttackAnimationType.Shooting),
+                apCost: 1, mpCost: 6, range: 9, baseAccuracy: 1f, baseDamage: 14,
+                intelligenceDivisor: 1.5f, damageType: DamageType.Fire,
+                inflictsStatusEffect: "Moderate Burning", statusEffectChance: 1f, statusDurationTurns: 5,
+                requiresTarget: false, unavoidable: true)
+            {
+                ChannelOtherUnitTurns = 3,
+                Projectile = new ProjectileSpec
+                {
+                    InitialTiles = 3,
+                    TilesPerTurn = 1,
+                    ExplosionRadius = 4,
+                    ExplosionInnerRadius = 2,
+                    OuterDamageMultiplier = 0.75f,
+                    InnerStatusChance = 1f,
+                    OuterStatusChance = 0.40f,
+                    PlacesFlames = true,
+                },
+            },
             "imgs/Cards/Spells/Fireball_CardArt");
 
         public static readonly SpellCard FrostNova = new SpellCard(
@@ -228,6 +243,7 @@ namespace SagesOfOzvaram.Combat
                 targetsAllies: true, isAllyShield: true),
             "imgs/Cards/Spells/ArcaneShield_CardArt");
 
+        /// <summary>Not in the deck right now - Stilled Tongue took its slot (and card ID). Kept for when the "Cursed" affliction is implemented (see README TO DO).</summary>
         public static readonly SpellCard Curse = new SpellCard(
             "Curse",
             "Lays a curse on a distant target, lowering their Strength and Accuracy for 3 turns.",
@@ -236,6 +252,17 @@ namespace SagesOfOzvaram.Combat
                 apCost: 1, mpCost: 3, range: 4, baseAccuracy: 0.85f, baseDamage: 0,
                 inflictsStatusEffect: "Cursed", statusEffectChance: 0.80f, statusDurationTurns: 3),
             "imgs/Cards/Spells/Curse_CardArt");
+
+        public static readonly SpellCard StilledTongue = new SpellCard(
+            "Stilled Tongue",
+            "Silence a target: no spells or abilities for 1-4 turns. Attacks and items still work. Can be resisted.",
+            HeroClass.Sorcerer,
+            // No hit roll - the only roll is the 75% Silence chance, scaled by INT vs RES.
+            new Move("Stilled Tongue", "Words die in the throat before they can be spoken.",
+                apCost: 1, mpCost: 3, range: 4, baseAccuracy: 1f, baseDamage: 0,
+                inflictsStatusEffect: StatusEffect.SilencedName, statusEffectChance: 0.75f,
+                unavoidable: true),
+            "imgs/Cards/Spells/Curse_CardArt"); // placeholder art
 
         public static readonly SpellCard TeleportStrike = new SpellCard(
             "Teleport Strike",
@@ -762,7 +789,7 @@ namespace SagesOfOzvaram.Combat
             Meditate, ForcedSleep, ConjurePotions, BandageWound, SecondWind,
             Brace, RallyCry, SteadyHands,
             ManaShield, Blink, FlameBurst, IceSpike, ChainLightning, EnchantWeapon,
-            Fireball, FrostNova, ArcaneShield, Curse, TeleportStrike, ManaBurn, MagicMissile, ArcaneOrb,
+            Fireball, FrostNova, ArcaneShield, StilledTongue, TeleportStrike, ManaBurn, MagicMissile, ArcaneOrb,
             TezsMercy, ClearMind, MinorCleanse, RadiantBolt, BlessingOfLight, HallowedWard, TezsVigil,
             DawnfireSmite, MercyReach, Purify, Consecration, GuardianStep, DivineRebuke, HaloOfTez,
             SanctifiedStrike, SunflareTouch,

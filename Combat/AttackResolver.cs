@@ -245,6 +245,24 @@ namespace SagesOfOzvaram.Combat
         }
 
         /// <summary>
+        /// A projectile's explosion (e.g. Fireball): hits each listed unit with `move` - always
+        /// lands (no hit roll), damage scaled by that unit's multiplier, and the move's status
+        /// rolled at that unit's base chance (100% stays guaranteed; lower chances still scale
+        /// with the caster's INT vs the target's RES). No AP/MP is spent here.
+        /// </summary>
+        public static List<AttackOutcome> ResolveExplosion(BaseUnit attacker, Move move,
+            IEnumerable<(BaseUnit Target, float DamageMultiplier, float StatusChance)> hits,
+            HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits)
+        {
+            var unitsSnapshot = allUnits as IList<BaseUnit> ?? allUnits.ToList();
+            var outcomes = new List<AttackOutcome>();
+            foreach (var (target, multiplier, chance) in hits)
+                outcomes.Add(ResolveAgainst(attacker, target, move, null, grid, map, unitsSnapshot,
+                    multiplier, unavoidable: true, statusChanceOverride: chance));
+            return outcomes;
+        }
+
+        /// <summary>
         /// Chain Lightning's jumps: rolls ChainJumpsMin..ChainJumpsMax, then each jump strikes a
         /// random living unit (any team, never the attacker, never one already struck) within
         /// ChainRange tiles of the last unit struck, at ChainDamageMultiplier damage. Every jump
@@ -279,7 +297,8 @@ namespace SagesOfOzvaram.Combat
         }
 
         private static AttackOutcome ResolveAgainst(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
-            HexGrid grid, Map map, IList<BaseUnit> allUnits, float damageMultiplier = 1f, bool unavoidable = false)
+            HexGrid grid, Map map, IList<BaseUnit> allUnits, float damageMultiplier = 1f, bool unavoidable = false,
+            float? statusChanceOverride = null)
         {
             unavoidable |= move.Unavoidable;
             var outcome = new AttackOutcome { Target = target };
@@ -399,7 +418,9 @@ namespace SagesOfOzvaram.Combat
             // A status the target currently can't receive (e.g. Burning on a Wet unit) doesn't
             // land at all - no log line, no placement aggro.
             // Each status is rolled independently: the main one, then SecondaryStatusEffect.
-            foreach (var (status, chance) in new[] { (move.InflictsStatusEffect, move.GetStatusEffectChance(attacker, target)), (move.SecondaryStatusEffect, move.GetSecondaryStatusEffectChance(attacker, target)) })
+            foreach (var (status, chance) in new[] { (move.InflictsStatusEffect, statusChanceOverride.HasValue
+                ? Move.GetStatusEffectChance(attacker, target, statusChanceOverride.Value, move.DamageType)
+                : move.GetStatusEffectChance(attacker, target)), (move.SecondaryStatusEffect, move.GetSecondaryStatusEffectChance(attacker, target)) })
             {
                 if (status == null || !target.IsAlive)
                     continue;
@@ -483,6 +504,10 @@ namespace SagesOfOzvaram.Combat
                         Source = attacker,
                     });
                     break;
+                case StatusEffect.SilencedName:
+                    // Re-silencing restarts it: next turn guaranteed again, then coin flips.
+                    target.ApplyStatusEffect(StatusEffect.CreateSilenced(attacker));
+                    break;
                 case StatusEffect.IceNovaName:
                     // Re-casting refreshes it (ApplyStatusEffect replaces by name), never shortens it.
                     target.ApplyStatusEffect(StatusEffect.CreateIceNova(
@@ -532,6 +557,13 @@ namespace SagesOfOzvaram.Combat
                         DamagePercentMaxHPPerTick = 0.05f,
                         Source = attacker,
                     });
+                    break;
+                case "Minor Burning":
+                case "Moderate Burning":
+                case "Major Burning":
+                case "Severe Burning":
+                    StatusEffect.TryParseTieredName(status, out var burnRank, out _);
+                    StatusEffect.ApplyOrRefreshBurning(target, move.StatusDurationTurns, attacker, burnRank);
                     break;
                 case "Weak Burning":
                     // Burning (on request): a flat-damage DOT that starts at Weak and escalates a

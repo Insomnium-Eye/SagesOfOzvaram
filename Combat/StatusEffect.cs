@@ -131,7 +131,7 @@ namespace SagesOfOzvaram.Combat
         /// (TurnSystem.DispatchTimedEffects), so a 5-turn Flame Burst burn = 3 Weak ticks, then
         /// escalates to Minor, then 2 Minor ticks, then expires.
         /// </summary>
-        public static void ApplyOrRefreshBurning(BaseUnit target, int durationTurns, BaseUnit source)
+        public static void ApplyOrRefreshBurning(BaseUnit target, int durationTurns, BaseUnit source, StatusRank rank = StatusRank.Weak)
         {
             if (target.IsFamilyBlocked(BurningFamily))
                 return; // e.g. Wet - can't catch fire
@@ -142,22 +142,30 @@ namespace SagesOfOzvaram.Combat
                 existing.TurnsRemaining = System.Math.Max(existing.TurnsRemaining, durationTurns);
                 if (source != null)
                     existing.Source = source;
+                // A hotter fire (e.g. Fireball's Moderate) raises a weaker burn to its rank.
+                if (existing.Rank.HasValue && existing.Rank.Value < rank)
+                {
+                    existing.Rank = rank;
+                    existing.TicksAtCurrentRank = 0;
+                    existing.Name = $"{rank} {BurningFamily}";
+                    existing.DamageFlatPerTick = BurningDamageByRank[(int)rank];
+                }
                 return;
             }
 
             target.ApplyStatusEffect(new StatusEffect
             {
-                Name = $"{StatusRank.Weak} {BurningFamily}",
+                Name = $"{rank} {BurningFamily}",
                 Family = BurningFamily,
                 Type = StatusEffectType.Affliction,
                 Timing = StatusEffectTiming.EndOfTurn,
                 TurnTrigger = StatusEffectTurnTrigger.AffectedUnitsTurn,
                 TurnsRemaining = durationTurns,
                 CountsDownOnTick = true,
-                Rank = StatusRank.Weak,
+                Rank = rank,
                 EscalatesEveryTurns = BurningEscalatesEveryTurns,
                 DamageFlatByRank = BurningDamageByRank,
-                DamageFlatPerTick = BurningDamageByRank[(int)StatusRank.Weak],
+                DamageFlatPerTick = BurningDamageByRank[(int)rank],
                 Source = source,
             });
         }
@@ -174,6 +182,29 @@ namespace SagesOfOzvaram.Combat
         public static float GetTileAfflictionChance(float baseChance) =>
             baseChance >= 1f || baseChance <= 0f ? baseChance
                 : System.Math.Clamp(baseChance, TileAfflictionChanceMin, TileAfflictionChanceMax);
+
+        // ------------------------------------------------------------ Silenced
+
+        /// <summary>
+        /// Silenced (e.g. Stilled Tongue): no Spell/Summon Cards and no Abilities (Summon Portal,
+        /// Consume Grass, Syphon, ...). Attacks - weapon, magic weapon or racial - and Items still
+        /// work. No severity. Always covers the victim's next turn; at the end of each of its
+        /// turns a coin flip decides whether it continues, up to MaxSilenceTurns turns in all
+        /// (see Game1.TickSilence). Also breaks a channel.
+        /// </summary>
+        public const string SilencedName = "Silenced";
+        public const int MaxSilenceTurns = 4;
+
+        public static StatusEffect CreateSilenced(BaseUnit source) => new StatusEffect
+        {
+            Name = SilencedName,
+            Type = StatusEffectType.Affliction,
+            TurnsRemaining = -1, // ended by the coin flips, not a countdown
+            Source = source,
+        };
+
+        /// <summary>How many of the victim's own turns this effect has lasted through (Silenced's coin-flip cap).</summary>
+        public int TurnsServed;
 
         // ------------------------------------------------------------ Ice Nova
 

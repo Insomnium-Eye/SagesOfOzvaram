@@ -654,6 +654,9 @@ namespace SagesOfOzvaram.Units
         /// <summary>True while a "Deep Sleep" StatusEffect is active - see StatusEffects/GetRestrictingEffect.</summary>
         public bool IsAsleep => HasStatusEffect("Deep Sleep");
 
+        /// <summary>True while Silenced - no Spell/Summon Cards and no Abilities (see StatusEffect.SilencedName).</summary>
+        public bool IsSilenced => HasStatusEffect(StatusEffect.SilencedName);
+
         /// <summary>True while a "Meditating" StatusEffect (the active, still-growing kind - GrowsOverTime) is active - see StatusEffects/GetRestrictingEffect.</summary>
         public bool IsMeditating => StatusEffects.Any(e => e.Name == "Meditating" && e.GrowsOverTime);
 

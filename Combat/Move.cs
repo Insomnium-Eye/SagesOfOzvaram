@@ -6,6 +6,26 @@ using SagesOfOzvaram.Units;
 namespace SagesOfOzvaram.Combat
 {
     /// <summary>
+    /// A slow projectile that exists on the map between turns (e.g. Fireball). When it goes off it
+    /// travels InitialTiles toward its target tile, then TilesPerTurn at the start of every other
+    /// unit's turn. It explodes on reaching the target tile, or earlier on entering a tile with a
+    /// unit or something solid (tree, wall, impassable terrain). The explosion hits every unit
+    /// within ExplosionRadius: full damage and InnerStatusChance within ExplosionInnerRadius,
+    /// OuterDamageMultiplier and OuterStatusChance further out. PlacesFlames sets the area alight.
+    /// </summary>
+    public class ProjectileSpec
+    {
+        public int InitialTiles { get; init; } = 3;
+        public int TilesPerTurn { get; init; } = 1;
+        public int ExplosionRadius { get; init; } = 2;
+        public int ExplosionInnerRadius { get; init; } = 1;
+        public float OuterDamageMultiplier { get; init; } = 1f;
+        public float InnerStatusChance { get; init; } = 1f;
+        public float OuterStatusChance { get; init; } = 1f;
+        public bool PlacesFlames { get; init; }
+    }
+
+    /// <summary>
     /// A single attack a unit can perform - either an innate race-based move (every unit of a
     /// race has the same one, always available for free) or one granted later by an equipped
     /// weapon. Damage, hit chance and knockback scale off the attacker's stats via the Get*
@@ -41,6 +61,19 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>Enchant Weapon: pick a unit in range, then one of its weapons, which gets ObjectModifier.CreateEnchantWeapon(caster) - handled by Game1.CastEnchantWeapon, not AttackResolver or SpellCaster.</summary>
         public bool IsEnchantWeapon { get; }
+
+        /// <summary>
+        /// Channeled: &gt;0 = casting pays AP/MP up front, ends the caster's turn and puts it in a
+        /// "Channeling" state; the move goes off once this many OTHER units' turns have ended, or
+        /// at the start of the caster's own next turn, whichever comes first. Stun, Deep Sleep or
+        /// Silence cancels it (the MP stays spent). See Game1.Channeling.cs.
+        /// </summary>
+        public int ChannelOtherUnitTurns { get; init; }
+
+        /// <summary>Non-null = a traveling projectile fired at a chosen TILE (skill shot) rather than an instant hit on a unit - see ProjectileSpec / Game1.Channeling.cs.</summary>
+        public ProjectileSpec Projectile { get; init; }
+
+        public bool IsChanneled => ChannelOtherUnitTurns > 0;
 
         public bool HasSecondaryDamage => SecondaryBaseDamage > 0 || SecondaryStrengthScaling > 0f;
 
@@ -312,7 +345,8 @@ namespace SagesOfOzvaram.Combat
                 SecondaryBaseDamage, SecondaryDamageType, SecondaryStrengthScaling,
                 SecondaryStatusEffect, SecondaryStatusEffectChance,
                 ChainJumpsMin, ChainJumpsMax, ChainRange, ChainDamageMultiplier,
-                Unavoidable, IsEnchantWeapon);
+                Unavoidable, IsEnchantWeapon)
+            { ChannelOtherUnitTurns = ChannelOtherUnitTurns, Projectile = Projectile };
         }
 
         /// <summary>

@@ -46,6 +46,10 @@ namespace SagesOfOzvaram.Combat
             "Flame Burst",
             "Ice Spike",
             "Enchant Weapon",
+            "Frost Nova",
+            "Fireball",
+            "Arcane Shield",
+            "Chain Lightning",
         };
     }
 }
