@@ -200,7 +200,7 @@ namespace SagesOfOzvaram
             int tilesLeft = projectile.Path.Count - 1 - projectile.PathIndex;
 
             var tip = new Tooltip(move.Name, RichColors.Bad)
-                .Line("A slow ball of fire drifting toward its target. It explodes when it reaches that tile, or the moment it touches a unit or obstacle.")
+                .Line($"{spec.MapDescription} It explodes when it reaches that tile, or the moment it touches a unit or obstacle.")
                 .Line(new RichLine().Add("Damage: ", RichColors.Muted).Add($"{damage} ").Add(move.DamageType.ToString(), DamageTypeColor(move.DamageType), DamageTypeTooltip(move.DamageType, null))
                     .Add($" within {spec.ExplosionInnerRadius} tiles, {outerDamage} up to {spec.ExplosionRadius}", RichColors.Muted));
             if (move.InflictsStatusEffect != null)

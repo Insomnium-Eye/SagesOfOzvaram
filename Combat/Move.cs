@@ -23,6 +23,19 @@ namespace SagesOfOzvaram.Combat
         public float InnerStatusChance { get; init; } = 1f;
         public float OuterStatusChance { get; init; } = 1f;
         public bool PlacesFlames { get; init; }
+
+        /// <summary>One line for the on-map object's tooltip (what this projectile is).</summary>
+        public string MapDescription { get; init; } = "A slow projectile drifting toward its target.";
+
+        // Look, set per spell (see Game1.DrawProjectileSprite): three nested glow layers from
+        // outside in, the color of its path markers, and its explosion flash.
+        public Microsoft.Xna.Framework.Color OuterColor { get; init; } = new Microsoft.Xna.Framework.Color(200, 40, 10, 200);
+        public Microsoft.Xna.Framework.Color MidColor { get; init; } = new Microsoft.Xna.Framework.Color(255, 110, 20, 230);
+        public Microsoft.Xna.Framework.Color CoreColor { get; init; } = new Microsoft.Xna.Framework.Color(255, 220, 90, 255);
+        public Microsoft.Xna.Framework.Color PathColor { get; init; } = new Microsoft.Xna.Framework.Color(255, 170, 60, 200);
+        public Microsoft.Xna.Framework.Color ExplosionColor { get; init; } = new Microsoft.Xna.Framework.Color(255, 150, 40);
+        /// <summary>Sprite size multiplier (1 = Fireball).</summary>
+        public float SpriteScale { get; init; } = 1f;
     }
 
     /// <summary>
@@ -101,6 +114,16 @@ namespace SagesOfOzvaram.Combat
         /// <summary>Multi-hit misfire (Arcane Barrage): each hit has this chance to stray onto a random tile within MisfireRadius of the target instead (rolled before the normal hit roll). A stray hit strikes whatever unit is on that tile - normal hit roll vs that unit - or a tree, or nothing.</summary>
         public float MisfireChance { get; init; }
         public int MisfireRadius { get; init; }
+
+        /// <summary>
+        /// Per-hit animation, set by the spell: every hit/bolt of this move gets its own
+        /// projectile, launched AnimationStaggerSeconds after the previous one, curving up to
+        /// AnimationArcPixels to a random side, drawn at AnimationProjectileScale size.
+        /// 0/0/1 = the old behavior (straight, simultaneous, full size).
+        /// </summary>
+        public float AnimationStaggerSeconds { get; init; }
+        public float AnimationArcPixels { get; init; }
+        public float AnimationProjectileScale { get; init; } = 1f;
 
         /// <summary>How long this move's InflictsStatusEffect lasts when that status uses a turn-by-turn duration (e.g. Silenced). Null = a fixed StatusDurationTurns.</summary>
         public RollingDuration StatusRollingDuration { get; init; }
@@ -380,7 +403,8 @@ namespace SagesOfOzvaram.Combat
               TargetsTile = TargetsTile, RequiresUnoccupiedTile = RequiresUnoccupiedTile, TeleportsCaster = TeleportsCaster,
               DamagePerTargetMP = DamagePerTargetMP,
               HitCountMin = HitCountMin, HitCountMax = HitCountMax, PerHitDamageVariance = PerHitDamageVariance,
-              MisfireChance = MisfireChance, MisfireRadius = MisfireRadius };
+              MisfireChance = MisfireChance, MisfireRadius = MisfireRadius,
+              AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale };
         }
 
         /// <summary>

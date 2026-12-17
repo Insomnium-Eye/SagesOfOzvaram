@@ -52,9 +52,10 @@ namespace SagesOfOzvaram
             public (int col, int row) Center;
             public int Radius;
             public float TimeLeft;
+            public Color Color;
         }
 
-        private const float ExplosionFlashSeconds = 0.7f;
+        private const float ExplosionFlashSeconds = 1.1f;
 
         private readonly List<ChannelState> _channels = new List<ChannelState>();
         private readonly List<TravelingProjectile> _projectiles = new List<TravelingProjectile>();
@@ -443,7 +444,7 @@ namespace SagesOfOzvaram
                 }
             }
 
-            _explosionFlashes.Add(new ExplosionFlash { Center = center, Radius = spec.ExplosionRadius, TimeLeft = ExplosionFlashSeconds });
+            _explosionFlashes.Add(new ExplosionFlash { Center = center, Radius = spec.ExplosionRadius, TimeLeft = ExplosionFlashSeconds, Color = spec.ExplosionColor });
             string message = outcomes.Count > 0
                 ? BuildCombatLogMessage(projectile.Caster, move, outcomes).Replace($" used {move.Name}:", $"'s {move.Name} explodes:")
                 : $"{projectile.Caster.Name}'s {move.Name} explodes, but nobody is caught in the blast.";
@@ -483,12 +484,13 @@ namespace SagesOfOzvaram
                 {
                     var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
                     int distance = _hexGrid.GetDistance(casterHex.col, casterHex.row, hoveredHex.col, hoveredHex.row);
+                    var look = _pendingMove.Projectile;
                     foreach (var hex in _hexGrid.GetHexesOnLineThroughTarget(casterHex.col, casterHex.row, hoveredHex.col, hoveredHex.row, distance))
-                        DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(255, 170, 60, 90), new Color(255, 200, 90, 160));
-                    foreach (var hex in _hexGrid.GetHexesInRadius(hoveredHex.col, hoveredHex.row, _pendingMove.Projectile.ExplosionRadius))
+                        DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), look.PathColor * 0.45f, look.PathColor * 0.8f);
+                    foreach (var hex in _hexGrid.GetHexesInRadius(hoveredHex.col, hoveredHex.row, look.ExplosionRadius))
                         if (_hexGrid.IsInBounds(hex.col, hex.row))
-                            DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(255, 60, 20, 50), new Color(255, 90, 40, 110));
-                    DrawHexFilled(_hexGrid.HexToWorld(hoveredHex.col, hoveredHex.row), new Color(255, 60, 20, 170), Color.White);
+                            DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), look.ExplosionColor * 0.2f, look.ExplosionColor * 0.45f);
+                    DrawHexFilled(_hexGrid.HexToWorld(hoveredHex.col, hoveredHex.row), look.ExplosionColor * 0.65f, Color.White);
                 }
                 else if (_skillShotValidTiles.Contains(hoveredHex) && _pendingMove != null && _pendingMove.TeleportsCaster)
                 {
@@ -499,17 +501,22 @@ namespace SagesOfOzvaram
             }
 
             foreach (var channel in _channels)
-                DrawHexFilled(_hexGrid.HexToWorld(channel.TargetTile.col, channel.TargetTile.row), new Color(255, 60, 20, 60), new Color(255, 80, 40, 220));
+            {
+                var look = channel.Move.Projectile;
+                DrawHexFilled(_hexGrid.HexToWorld(channel.TargetTile.col, channel.TargetTile.row),
+                    (look?.ExplosionColor ?? Color.OrangeRed) * 0.25f, (look?.ExplosionColor ?? Color.OrangeRed) * 0.9f);
+            }
 
             foreach (var projectile in _projectiles)
             {
-                DrawHexFilled(_hexGrid.HexToWorld(projectile.TargetTile.col, projectile.TargetTile.row), new Color(255, 60, 20, 60), new Color(255, 80, 40, 220));
+                var spec = projectile.Move.Projectile;
+                DrawHexFilled(_hexGrid.HexToWorld(projectile.TargetTile.col, projectile.TargetTile.row), spec.ExplosionColor * 0.25f, spec.ExplosionColor * 0.9f);
                 for (int i = projectile.PathIndex + 1; i < projectile.Path.Count; i++)
                 {
                     var p = _hexGrid.HexToWorld(projectile.Path[i].col, projectile.Path[i].row);
-                    _spriteBatch.Draw(_whitePixel, new Rectangle((int)p.X - 2, (int)p.Y - 2, 4, 4), new Color(255, 170, 60, 200));
+                    _spriteBatch.Draw(_whitePixel, new Rectangle((int)p.X - 2, (int)p.Y - 2, 4, 4), projectile.Move.Projectile.PathColor);
                 }
-                DrawFireballSprite(projectile.DrawPosition);
+                DrawProjectileSprite(projectile.DrawPosition, projectile.Move.Projectile);
             }
 
             foreach (var flash in _explosionFlashes)
@@ -520,18 +527,22 @@ namespace SagesOfOzvaram
                     if (!_hexGrid.IsInBounds(hex.col, hex.row))
                         continue;
                     int d = _hexGrid.GetDistance(flash.Center.col, flash.Center.row, hex.col, hex.row);
-                    float falloff = 1f - d / (float)(flash.Radius + 1);
-                    DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), new Color(255, 150, 40) * (0.75f * t * falloff), Color.Transparent);
+                    // Every ring of the blast stays clearly visible (inner rings brighter), and the
+                    // outermost ring gets an outline so the full radius reads at a glance.
+                    float falloff = 1f - 0.5f * d / (float)Math.Max(1, flash.Radius);
+                    Color edge = d == flash.Radius ? flash.Color * t : Color.Transparent;
+                    DrawHexFilled(_hexGrid.HexToWorld(hex.col, hex.row), flash.Color * (0.75f * t * falloff), edge);
                 }
             }
         }
 
-        private void DrawFireballSprite(Vector2 center)
+        /// <summary>A pulsing three-layer orb, colored and sized by the spell's own ProjectileSpec (Fireball orange, Arcane Orb violet, ...).</summary>
+        private void DrawProjectileSprite(Vector2 center, ProjectileSpec spec)
         {
             float pulse = 1f + 0.12f * (float)Math.Sin(Environment.TickCount / 90.0);
-            foreach (var (size, color) in new[] { (22, new Color(200, 40, 10, 200)), (16, new Color(255, 110, 20, 230)), (9, new Color(255, 220, 90, 255)) })
+            foreach (var (size, color) in new[] { (22, spec.OuterColor), (16, spec.MidColor), (9, spec.CoreColor) })
             {
-                int s = (int)(size * pulse);
+                int s = (int)(size * pulse * spec.SpriteScale);
                 _spriteBatch.Draw(_whitePixel, new Rectangle((int)center.X - s / 2, (int)center.Y - s / 2, s, s), color);
             }
         }

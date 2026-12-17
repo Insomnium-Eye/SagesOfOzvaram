@@ -52,6 +52,8 @@ namespace SagesOfOzvaram.Combat
             "Chain Lightning",
             "Stilled Tongue",
             "Teleport Strike",
+            "Mana Burn",
+            "Arcane Barrage",
         };
     }
 }

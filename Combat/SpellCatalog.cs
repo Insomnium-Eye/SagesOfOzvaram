@@ -214,6 +214,7 @@ namespace SagesOfOzvaram.Combat
                     InnerStatusChance = 1f,
                     OuterStatusChance = 0.40f,
                     PlacesFlames = true,
+                    MapDescription = "A slow ball of fire drifting toward its target.",
                 },
             },
             "imgs/Cards/Spells/Fireball_CardArt");
@@ -317,18 +318,43 @@ namespace SagesOfOzvaram.Combat
                 PerHitDamageVariance = 0.4f,
                 MisfireChance = 0.15f,
                 MisfireRadius = 2,
+                // Each bolt is its own projectile: a quick volley of small, curving shots.
+                AnimationStaggerSeconds = 0.14f,
+                AnimationArcPixels = 45f,
+                AnimationProjectileScale = 0.7f,
             },
-            "imgs/Cards/Spells/MagicMissile_CardArt"); // placeholder art
+            "imgs/Cards/Spells/ArcaneBarrage_CardArt"); // placeholder art
 
         public static readonly SpellCard ArcaneOrb = new SpellCard(
             "Arcane Orb",
-            "A slow-forming orb of pure arcane energy - expensive and telegraphed, but hits devastatingly hard, with a real chance to crit.",
+            "Channel for 3 turns, then release a very slow orb of arcane power at a tile. It explodes on impact for massive damage in a wide area.",
             HeroClass.Sorcerer,
+            // Like Fireball, but no fire: 24 + INT/1.2 Magical (vs Fireball's 14 + INT/1.5), with
+            // a 15% crit chance per unit caught. Slower: 2 tiles on release, then 1 per turn.
             new Move("Arcane Orb", "Raw arcane power, given time to gather before it's unleashed.",
-                apCost: 1, mpCost: 7, range: 5, baseAccuracy: 0.75f, baseDamage: 16,
-                intelligenceDivisor: 1.5f, damageType: DamageType.Magical,
+                apCost: 1, mpCost: 7, range: 9, baseAccuracy: 1f, baseDamage: 24,
+                intelligenceDivisor: 1.2f, damageType: DamageType.Magical,
                 critChance: 0.15f, critMultiplier: 2.5f,
-                animationType: AttackAnimationType.Shooting),
+                requiresTarget: false, unavoidable: true)
+            {
+                ChannelOtherUnitTurns = 3,
+                Projectile = new ProjectileSpec
+                {
+                    InitialTiles = 2,
+                    TilesPerTurn = 1,
+                    ExplosionRadius = 4,
+                    ExplosionInnerRadius = 2,
+                    OuterDamageMultiplier = 0.75f,
+                    PlacesFlames = false,
+                    MapDescription = "A slow, humming orb of raw arcane power drifting toward its target.",
+                    OuterColor = new Microsoft.Xna.Framework.Color(90, 30, 170, 200),
+                    MidColor = new Microsoft.Xna.Framework.Color(160, 90, 255, 230),
+                    CoreColor = new Microsoft.Xna.Framework.Color(235, 215, 255, 255),
+                    PathColor = new Microsoft.Xna.Framework.Color(190, 140, 255, 200),
+                    ExplosionColor = new Microsoft.Xna.Framework.Color(170, 110, 255),
+                    SpriteScale = 1.25f,
+                },
+            },
             "imgs/Cards/Spells/ArcaneOrb_CardArt");
 
         // --- Cleric Spells: healing, cleansing, warding, and divine light damage ---

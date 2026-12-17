@@ -572,6 +572,9 @@ namespace SagesOfOzvaram
             public float Duration;        // total lifetime - the effect is removed once Elapsed reaches this
             public float TravelDuration;  // Shooting only: time to actually cross from From to To: may be less than Duration, so the projectile then holds steady at To for the remainder (Duration - TravelDuration) instead of vanishing the instant it lands - a clearer "impact" beat. Equals Duration (no hold) for Slash.
             public Color ProjectileColor; // Shooting only - see SpawnAttackAnimations
+            public float StartDelay;      // waits this long before appearing (staggered multi-hit bolts) - Elapsed still counts from spawn
+            public float ArcPixels;       // Shooting only: sideways curve at mid-flight (+/- picks the side); 0 = straight
+            public float SizeScale = 1f;  // Shooting only: projectile size multiplier
         }
 
         private readonly List<ActiveAttackEffect> _activeAttackEffects = new List<ActiveAttackEffect>();
@@ -1664,7 +1667,7 @@ namespace SagesOfOzvaram
                     for (int i = _activeAttackEffects.Count - 1; i >= 0; i--)
                     {
                         _activeAttackEffects[i].Elapsed += deltaTime;
-                        if (_activeAttackEffects[i].Elapsed >= _activeAttackEffects[i].Duration)
+                        if (_activeAttackEffects[i].Elapsed >= _activeAttackEffects[i].StartDelay + _activeAttackEffects[i].Duration)
                             _activeAttackEffects.RemoveAt(i);
                     }
 
@@ -7069,6 +7072,9 @@ namespace SagesOfOzvaram
             _activeAggroIndicators.Add(new ActiveAggroIndicator { Target = unit, Delta = delta, Duration = 1f });
         }
 
+        /// <summary>Cosmetic randomness only (projectile curve sides) - not a gameplay roll, so not logged through Dice.</summary>
+        private readonly Random _animationRandom = new Random();
+
         private void SpawnAttackAnimations(BaseUnit attacker, Move move, List<AttackOutcome> outcomes)
         {
             Vector2 from = attacker.Position;
@@ -7118,15 +7124,25 @@ namespace SagesOfOzvaram
                     ? new Color(170, 100, 255)
                     : Color.Yellow;
 
+                // Each hit of a multi-hit move is its own projectile, animated per the move's own
+                // settings: launched one stagger after the previous, curving to a random side.
+                int hitIndex = Math.Max(0, outcome.HitNumber - 1);
+                float startDelay = hitIndex * move.AnimationStaggerSeconds;
+                float arc = move.AnimationArcPixels > 0f
+                    ? (_animationRandom.Next(2) == 0 ? -1f : 1f) * move.AnimationArcPixels * (0.4f + 0.6f * (float)_animationRandom.NextDouble())
+                    : 0f;
                 _activeAttackEffects.Add(new ActiveAttackEffect
                 {
                     Type = move.AnimationType,
                     From = from,
                     To = toPosition,
                     Elapsed = 0f,
+                    StartDelay = startDelay,
                     Duration = travelDuration + holdDuration,
                     TravelDuration = travelDuration,
                     ProjectileColor = projectileColor,
+                    ArcPixels = arc,
+                    SizeScale = move.AnimationProjectileScale,
                 });
 
                 // Only an actual hit gets a reaction - a miss shouldn't flinch. Shooting waits
@@ -7139,7 +7155,7 @@ namespace SagesOfOzvaram
                         ? Vector2.Normalize(nudgeDirection)
                         : Vector2.UnitX;
 
-                    float hitReactionDelay = move.AnimationType == AttackAnimationType.Shooting ? travelDuration : 0f;
+                    float hitReactionDelay = startDelay + (move.AnimationType == AttackAnimationType.Shooting ? travelDuration : 0f);
 
                     _activeHitReactions.Add(new ActiveHitReaction
                     {
@@ -8218,11 +8234,13 @@ namespace SagesOfOzvaram
             // would otherwise hit 1.
             foreach (var effect in _activeAttackEffects)
             {
-                float t = MathHelper.Clamp(effect.Elapsed / effect.TravelDuration, 0f, 1f);
+                if (effect.Elapsed < effect.StartDelay)
+                    continue; // a later bolt of a volley that hasn't launched yet
+                float t = MathHelper.Clamp((effect.Elapsed - effect.StartDelay) / effect.TravelDuration, 0f, 1f);
                 if (effect.Type == AttackAnimationType.Slash)
                     DrawSlashEffect(effect.To, t);
                 else
-                    DrawShootingEffect(effect.From, effect.To, t, effect.ProjectileColor);
+                    DrawShootingEffect(effect.From, effect.To, t, effect.ProjectileColor, effect.ArcPixels, effect.SizeScale);
             }
 
             // Floating damage numbers (see SpawnDamageNumber) - rises 24px and fades out over its
@@ -9610,21 +9628,34 @@ namespace SagesOfOzvaram
         }
 
         /// <summary>A small projectile traveling straight from attacker to target, with a soft glow and a short motion trail behind it - the ranged attack effect (see SpawnAttackAnimations). t goes 0 (just fired) to 1 (arrived). color distinguishes a magical bolt (e.g. Arcane Missile) from a physical one (arrow/bolt/bullet). Sized to still read clearly at a fully zoomed-out camera or over a short hop (e.g. between two adjacent units on Test Mode's 6x6 map) - a single small square at the old size could get lost in either case.</summary>
-        private void DrawShootingEffect(Vector2 from, Vector2 to, float t, Color color)
+        private void DrawShootingEffect(Vector2 from, Vector2 to, float t, Color color, float arcPixels = 0f, float sizeScale = 1f)
         {
-            Vector2 pos = Vector2.Lerp(from, to, t);
+            // Straight line, or a curve bending arcPixels sideways at mid-flight (quadratic
+            // Bezier through a control point offset perpendicular to the shot).
+            Vector2 PointAt(float u)
+            {
+                if (arcPixels == 0f)
+                    return Vector2.Lerp(from, to, u);
+                Vector2 dir = to - from;
+                Vector2 perp = dir.LengthSquared() > 0.001f ? Vector2.Normalize(new Vector2(-dir.Y, dir.X)) : Vector2.UnitY;
+                Vector2 control = (from + to) / 2f + perp * arcPixels * 2f;
+                float a = 1f - u;
+                return a * a * from + 2f * a * u * control + u * u * to;
+            }
+
+            Vector2 pos = PointAt(t);
 
             // Trail: a fading line stretching back toward the start, capped so it never
             // overshoots `from` even on a very short hop.
             float trailT = MathHelper.Clamp(t - 0.15f, 0f, 1f);
-            Vector2 trailPos = Vector2.Lerp(from, to, trailT);
-            DrawLineSimple(trailPos, pos, color * 0.5f, 3f);
+            Vector2 trailPos = PointAt(trailT);
+            DrawLineSimple(trailPos, pos, color * 0.5f, 3f * sizeScale);
 
-            const float glowSize = 20f;
+            float glowSize = 20f * sizeScale;
             var glowRect = new Rectangle((int)(pos.X - glowSize / 2f), (int)(pos.Y - glowSize / 2f), (int)glowSize, (int)glowSize);
             _spriteBatch.Draw(_whitePixel, glowRect, color * 0.45f);
 
-            const float size = 9f;
+            float size = 9f * sizeScale;
             var rect = new Rectangle((int)(pos.X - size / 2f), (int)(pos.Y - size / 2f), (int)size, (int)size);
             _spriteBatch.Draw(_whitePixel, rect, color);
         }
