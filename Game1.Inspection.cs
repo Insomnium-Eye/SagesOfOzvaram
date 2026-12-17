@@ -196,13 +196,14 @@ namespace SagesOfOzvaram
             var move = projectile.Move;
             var spec = move.Projectile;
             int damage = move.GetDamage(projectile.Caster);
-            int outerDamage = (int)Math.Round(damage * spec.OuterDamageMultiplier);
             int tilesLeft = projectile.Path.Count - 1 - projectile.PathIndex;
 
             var tip = new Tooltip(move.Name, RichColors.Bad)
                 .Line($"{spec.MapDescription} It explodes when it reaches that tile, or the moment it touches a unit or obstacle.")
                 .Line(new RichLine().Add("Damage: ", RichColors.Muted).Add($"{damage} ").Add(move.DamageType.ToString(), DamageTypeColor(move.DamageType), DamageTypeTooltip(move.DamageType, null))
-                    .Add($" within {spec.ExplosionInnerRadius} tiles, {outerDamage} up to {spec.ExplosionRadius}", RichColors.Muted));
+                    .Add($" at the centre", RichColors.Muted));
+            foreach (var line in DescribeBlastRings(spec, damage))
+                tip.Line(line, RichColors.Muted);
             if (move.InflictsStatusEffect != null)
                 tip.Line(new RichLine().Add("Afflictions: ", RichColors.Muted).Add(move.InflictsStatusEffect, RichColors.Bad)
                     .Add($" - {spec.InnerStatusChance * 100f:0}% near, {spec.OuterStatusChance * 100f:0}% far", RichColors.Muted));
@@ -210,6 +211,19 @@ namespace SagesOfOzvaram
                 tip.Modifier("Sets the blast area alight", false);
             tip.Line($"Moves {spec.TilesPerTurn} tile per turn - {tilesLeft} tile{(tilesLeft == 1 ? "" : "s")} from its target. Cast by {projectile.Caster.Name}.", RichColors.Muted);
             return tip;
+        }
+
+        /// <summary>One line per blast band: "0-1 tiles: 39 damage, knocked back 3".</summary>
+        private static IEnumerable<string> DescribeBlastRings(ProjectileSpec spec, int damage)
+        {
+            int from = 0;
+            foreach (var ring in spec.GetRings())
+            {
+                string span = from == ring.MaxDistance ? $"{from} tile{(from == 1 ? "" : "s")}" : $"{from}-{ring.MaxDistance} tiles";
+                string knock = ring.Knockback.HasValue ? $", {ring.Knockback} Knockback ({ring.KnockbackTiles} tiles)" : "";
+                yield return $"  {span}: {(int)Math.Round(damage * ring.DamageMultiplier)} damage ({ring.DamageMultiplier * 100f:0}%){knock}";
+                from = ring.MaxDistance + 1;
+            }
         }
 
         private Tooltip FlamesTooltip(FlameTile flame) => new Tooltip("Flames", RichColors.Bad)
@@ -633,6 +647,9 @@ namespace SagesOfOzvaram
                 var p = move.Projectile;
                 tip.Modifier($"Slow projectile: {p.InitialTiles} tiles, then {p.TilesPerTurn} per turn", null);
                 tip.Modifier($"Blast radius {p.ExplosionRadius}{(p.PlacesFlames ? ", leaves flames" : "")}", null);
+                if (p.Rings != null)
+                    foreach (var line in DescribeBlastRings(p, move.GetDamage(unit)))
+                        tip.Line(line, RichColors.Muted);
                 if (move.InflictsStatusEffect != null)
                     tip.Modifier($"{move.InflictsStatusEffect}: {p.InnerStatusChance * 100f:0}% near, {p.OuterStatusChance * 100f:0}% far", null);
             }

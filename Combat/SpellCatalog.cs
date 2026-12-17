@@ -327,12 +327,15 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard ArcaneOrb = new SpellCard(
             "Arcane Orb",
-            "Channel for 3 turns, then release a very slow orb of arcane power at a tile. It explodes on impact for massive damage in a wide area.",
+            "Channel for 3 turns, then release a very slow orb at a tile. It explodes on impact, hitting hard at the centre and hurling everyone away from the blast.",
             HeroClass.Sorcerer,
-            // Like Fireball, but no fire: 24 + INT/1.2 Magical (vs Fireball's 14 + INT/1.5), with
-            // a 15% crit chance per unit caught. Slower: 2 tiles on release, then 1 per turn.
+            // Channeled like Fireball, but no fire: 24 + INT/1.2 Magical (vs Fireball's 14 + INT/1.5),
+            // 15% crit per unit caught. Short cast range (5), slow (2 tiles on release, then 1 per
+            // turn). Blast radius 5 in three bands - 100% at 0-1, 85% at 2-3, 50% at 4-5 - each
+            // knocking units straight away from the centre: Major / Moderate / Minor knockback (6 / 4 / 2
+            // tiles), bouncing off walls - see Combat.Knockback.
             new Move("Arcane Orb", "Raw arcane power, given time to gather before it's unleashed.",
-                apCost: 1, mpCost: 7, range: 9, baseAccuracy: 1f, baseDamage: 24,
+                apCost: 1, mpCost: 7, range: 5, baseAccuracy: 1f, baseDamage: 24,
                 intelligenceDivisor: 1.2f, damageType: DamageType.Magical,
                 critChance: 0.15f, critMultiplier: 2.5f,
                 requiresTarget: false, unavoidable: true)
@@ -342,9 +345,13 @@ namespace SagesOfOzvaram.Combat
                 {
                     InitialTiles = 2,
                     TilesPerTurn = 1,
-                    ExplosionRadius = 4,
-                    ExplosionInnerRadius = 2,
-                    OuterDamageMultiplier = 0.75f,
+                    ExplosionRadius = 5,
+                    Rings = new[]
+                    {
+                        new BlastRing(MaxDistance: 1, DamageMultiplier: 1.00f, StatusChance: 0f, Knockback: StatusRank.Major),    // 6 tiles
+                        new BlastRing(MaxDistance: 3, DamageMultiplier: 0.85f, StatusChance: 0f, Knockback: StatusRank.Moderate), // 4 tiles
+                        new BlastRing(MaxDistance: 5, DamageMultiplier: 0.50f, StatusChance: 0f, Knockback: StatusRank.Minor),    // 2 tiles
+                    },
                     PlacesFlames = false,
                     MapDescription = "A slow, humming orb of raw arcane power drifting toward its target.",
                     OuterColor = new Microsoft.Xna.Framework.Color(90, 30, 170, 200),

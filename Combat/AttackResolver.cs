@@ -18,7 +18,14 @@ namespace SagesOfOzvaram.Combat
         public bool Backstab { get; set; }
         public int Damage { get; set; }
         public string StatusApplied { get; set; } // e.g. "Bleeding"/"Stunned", null if none landed
-        public int KnockbackTiles { get; set; }    // tiles actually travelled (may be less than the move's max if blocked)
+        public int KnockbackTiles { get; set; }    // tiles actually travelled, bounce leg included (may be less than the max if a unit was in the way)
+        public int KnockbackBounces { get; set; }  // times it slammed into something solid and bounced back (see Knockback.ApplyPush)
+        /// <summary>Units this target was knocked into (damaged, maybe Knocked Down) - empty if none.</summary>
+        public List<Knockback.Collision> KnockbackCollisions { get; set; } = new List<Knockback.Collision>();
+        /// <summary>The knockback's flight path in world space (start, impact points, landing) for the toss animation; null if not knocked back.</summary>
+        public List<Microsoft.Xna.Framework.Vector2> KnockbackPath { get; set; }
+        /// <summary>How hard it was knocked back (Major/Severe spin in the air).</summary>
+        public StatusRank? KnockbackSeverity { get; set; }
         public bool TargetFainted { get; set; }
 
         /// <summary>True if this hit came from a chain jump (Chain Lightning) rather than the primary target.</summary>
@@ -308,17 +315,30 @@ namespace SagesOfOzvaram.Combat
         /// rolled at that unit's base chance (100% stays guaranteed; lower chances still scale
         /// with the caster's INT vs the target's RES). No AP/MP is spent here.
         /// </summary>
+        /// <param name="center">Blast centre: knockback pushes straight away from it.</param>
+        /// <param name="arrivedFrom">The tile the projectile came from - a unit standing ON the centre is pushed onward in the direction of travel.</param>
         public static List<AttackOutcome> ResolveExplosion(BaseUnit attacker, Move move,
-            IEnumerable<(BaseUnit Target, float DamageMultiplier, float StatusChance)> hits,
-            HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits)
+            IEnumerable<(BaseUnit Target, float DamageMultiplier, float StatusChance, StatusRank? Knockback)> hits,
+            HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits,
+            (int col, int row) center, (int col, int row) arrivedFrom)
         {
             var unitsSnapshot = allUnits as IList<BaseUnit> ?? allUnits.ToList();
             var outcomes = new List<AttackOutcome>();
-            foreach (var (target, multiplier, chance) in hits)
+            foreach (var (target, multiplier, chance, knockback) in hits)
+            {
+                if (!target.IsAlive)
+                    continue; // e.g. already dropped by an earlier unit being slammed into it
                 outcomes.Add(ResolveAgainst(attacker, target, move, null, grid, map, unitsSnapshot,
-                    multiplier, unavoidable: true, statusChanceOverride: chance));
+                    multiplier, unavoidable: true, statusChanceOverride: chance,
+                    knockback: knockback.HasValue
+                        ? new KnockbackOverride(Knockback.Tiles(knockback.Value), knockback.Value, center, arrivedFrom)
+                        : null));
+            }
             return outcomes;
         }
+
+        /// <summary>Knockback set by the caller (an explosion) instead of the move: how far, and the point it pushes away from.</summary>
+        private sealed record KnockbackOverride(int Tiles, StatusRank Severity, (int col, int row) Origin, (int col, int row) FallbackFrom);
 
         /// <summary>
         /// Chain Lightning's jumps: rolls ChainJumpsMin..ChainJumpsMax, then each jump strikes a
@@ -356,7 +376,7 @@ namespace SagesOfOzvaram.Combat
 
         private static AttackOutcome ResolveAgainst(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
             HexGrid grid, Map map, IList<BaseUnit> allUnits, float damageMultiplier = 1f, bool unavoidable = false,
-            float? statusChanceOverride = null)
+            float? statusChanceOverride = null, KnockbackOverride knockback = null)
         {
             unavoidable |= move.Unavoidable;
             var outcome = new AttackOutcome { Target = target };
@@ -507,7 +527,18 @@ namespace SagesOfOzvaram.Combat
                 target.ApplyAfflictionPlacementAggro(attacker); // Knocked Down counts as an affliction placement too
             }
 
-            outcome.KnockbackTiles = ApplyKnockback(attacker, target, move, damage, grid, map, allUnits);
+            if (target.IsAlive || knockback == null)
+            {
+                var push = ApplyKnockback(attacker, target, move, damage, grid, map, allUnits, knockback);
+                if (push != null)
+                {
+                    outcome.KnockbackTiles = push.Value.Result.TilesTravelled;
+                    outcome.KnockbackBounces = push.Value.Result.Bounces;
+                    outcome.KnockbackCollisions = push.Value.Result.Collisions;
+                    outcome.KnockbackPath = push.Value.Result.Path;
+                    outcome.KnockbackSeverity = push.Value.Severity;
+                }
+            }
 
             if (move.AttackerAdvanceTiles > 0)
                 ApplyAdvance(attacker, target, move, grid, map, allUnits);
@@ -640,34 +671,27 @@ namespace SagesOfOzvaram.Combat
             }
         }
 
-        /// <summary>Push the target away from the attacker in a straight line, stopping early if it'd leave the map or land on an obstacle/another unit.</summary>
-        private static int ApplyKnockback(BaseUnit attacker, BaseUnit target, Move move, int damageDealt,
-            HexGrid grid, Map map, IList<BaseUnit> allUnits)
+        /// <summary>
+        /// Push the target away from the attacker (or from an explosion's centre, see
+        /// KnockbackOverride) in a straight line, stopping early if it'd leave the map or land on
+        /// an obstacle/another unit.
+        /// </summary>
+        private static (Knockback.PushResult Result, StatusRank Severity)? ApplyKnockback(BaseUnit attacker, BaseUnit target, Move move, int damageDealt,
+            HexGrid grid, Map map, IList<BaseUnit> allUnits, KnockbackOverride knockback = null)
         {
-            int tiles = move.GetKnockbackTiles(damageDealt);
+            int tiles = knockback?.Tiles ?? move.GetKnockbackTiles(damageDealt);
             if (tiles <= 0)
-                return 0;
+                return null;
 
-            var attackerHex = grid.WorldToHex(attacker.Position);
             var targetHex = grid.WorldToHex(target.Position);
-            var direction = grid.GetDirectionTo(attackerHex.col, attackerHex.row, targetHex.col, targetHex.row);
-            var occupied = allUnits.Where(u => u != target).Select(u => grid.WorldToHex(u.Position)).ToHashSet();
+            var originHex = knockback?.Origin ?? grid.WorldToHex(attacker.Position);
+            var direction = originHex == targetHex && knockback != null
+                ? grid.GetDirectionTo(knockback.FallbackFrom.col, knockback.FallbackFrom.row, originHex.col, originHex.row)
+                : grid.GetDirectionTo(originHex.col, originHex.row, targetHex.col, targetHex.row);
+            var severity = knockback?.Severity ?? Knockback.SeverityForTiles(tiles);
 
-            var current = targetHex;
-            int actualTiles = 0;
-            for (int i = 0; i < tiles; i++)
-            {
-                var next = grid.GetNeighborCoords(current.col, current.row, direction);
-                if (!Pathfinder.IsPassable(grid, map, next.col, next.row, occupied))
-                    break;
-
-                current = next;
-                actualTiles++;
-            }
-
-            if (actualTiles > 0)
-                target.Position = grid.HexToWorld(current.col, current.row);
-            return actualTiles;
+            var result = Knockback.ApplyPush(attacker, target, direction, tiles, severity, grid, map, allUnits);
+            return (result, severity);
         }
 
         /// <summary>Move the attacker toward the target (e.g. Sword Pierce's thrust), stopping before the target's own tile or at the first obstacle.</summary>

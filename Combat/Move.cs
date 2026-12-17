@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using SagesOfOzvaram.Maps;
@@ -11,8 +12,17 @@ namespace SagesOfOzvaram.Combat
     /// unit's turn. It explodes on reaching the target tile, or earlier on entering a tile with a
     /// unit or something solid (tree, wall, impassable terrain). The explosion hits every unit
     /// within ExplosionRadius: full damage and InnerStatusChance within ExplosionInnerRadius,
-    /// OuterDamageMultiplier and OuterStatusChance further out. PlacesFlames sets the area alight.
+    /// OuterDamageMultiplier and OuterStatusChance further out - unless Rings is set, which
+    /// replaces that two-zone split with any number of bands (e.g. Arcane Orb: 100% / 85% / 50%,
+    /// each with its own knockback severity, away from the blast centre). PlacesFlames sets the area alight.
     /// </summary>
+    /// <summary>One band of a projectile's explosion: everything out to MaxDistance tiles (and past the previous band).</summary>
+    public sealed record BlastRing(int MaxDistance, float DamageMultiplier, float StatusChance, StatusRank? Knockback = null)
+    {
+        /// <summary>Tiles this band knocks a unit back (0 = none) - see Combat.Knockback.Tiles.</summary>
+        public int KnockbackTiles => Knockback.HasValue ? Combat.Knockback.Tiles(Knockback.Value) : 0;
+    }
+
     public class ProjectileSpec
     {
         public int InitialTiles { get; init; } = 3;
@@ -23,6 +33,32 @@ namespace SagesOfOzvaram.Combat
         public float InnerStatusChance { get; init; } = 1f;
         public float OuterStatusChance { get; init; } = 1f;
         public bool PlacesFlames { get; init; }
+
+        /// <summary>
+        /// Optional damage bands, nearest first: a unit at distance d uses the first ring with
+        /// d <= MaxDistance. KnockbackTiles pushes it straight away from the blast centre.
+        /// Null = the classic two-zone InnerRadius/Outer split with no knockback.
+        /// </summary>
+        public IReadOnlyList<BlastRing> Rings { get; init; }
+
+        /// <summary>The band a unit <paramref name="distance"/> tiles from the centre falls in, or null if outside the blast.</summary>
+        public BlastRing GetRing(int distance)
+        {
+            if (Rings != null)
+                return Rings.FirstOrDefault(r => distance <= r.MaxDistance);
+            if (distance > ExplosionRadius)
+                return null;
+            return distance <= ExplosionInnerRadius
+                ? new BlastRing(ExplosionInnerRadius, 1f, InnerStatusChance)
+                : new BlastRing(ExplosionRadius, OuterDamageMultiplier, OuterStatusChance);
+        }
+
+        /// <summary>All bands, nearest first (the classic split expressed as two rings).</summary>
+        public IReadOnlyList<BlastRing> GetRings() => Rings ?? new[]
+        {
+            new BlastRing(ExplosionInnerRadius, 1f, InnerStatusChance),
+            new BlastRing(ExplosionRadius, OuterDamageMultiplier, OuterStatusChance),
+        };
 
         /// <summary>One line for the on-map object's tooltip (what this projectile is).</summary>
         public string MapDescription { get; init; } = "A slow projectile drifting toward its target.";

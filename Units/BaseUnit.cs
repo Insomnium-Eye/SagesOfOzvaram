@@ -176,6 +176,90 @@ namespace SagesOfOzvaram.Units
             }
         }
 
+        // ---------------------------------------------------------------- Knockback toss
+
+        /// <summary>
+        /// Purely visual flight after a knockback (see Game1.StartKnockbackTosses): Position has
+        /// already snapped to the landing tile for game logic; while a toss plays, DrawPosition
+        /// follows Points in hopping arcs (one per leg - each bounce starts a new arc) and
+        /// DrawRotation spins it Spins full turns (0 = no spin), ending upright.
+        /// </summary>
+        private sealed class TossState
+        {
+            public List<Vector2> Points;
+            public float[] LegDurations;
+            public float[] LegArcHeights;
+            public float Delay;
+            public float Elapsed;
+            public float Spins;
+            public float TotalDuration;
+        }
+
+        private TossState _toss;
+
+        /// <summary>True while a knockback toss is still playing (including its start delay).</summary>
+        public bool IsBeingTossed => _toss != null;
+
+        public void StartToss(List<Vector2> points, float[] legDurations, float[] legArcHeights, float delay, float spins)
+        {
+            if (points == null || points.Count < 2)
+                return;
+            _toss = new TossState
+            {
+                Points = points, LegDurations = legDurations, LegArcHeights = legArcHeights,
+                Delay = delay, Spins = spins, TotalDuration = legDurations.Sum(),
+            };
+        }
+
+        public void UpdateToss(float deltaTime)
+        {
+            if (_toss == null)
+                return;
+            _toss.Elapsed += deltaTime;
+            if (_toss.Elapsed >= _toss.Delay + _toss.TotalDuration)
+                _toss = null;
+        }
+
+        /// <summary>Where to draw this unit right now: its Position, or a point along a knockback toss.</summary>
+        public Vector2 DrawPosition
+        {
+            get
+            {
+                if (_toss == null)
+                    return Position;
+                float t = _toss.Elapsed - _toss.Delay;
+                if (t <= 0f)
+                    return _toss.Points[0];
+                for (int i = 0; i < _toss.LegDurations.Length; i++)
+                {
+                    float d = _toss.LegDurations[i];
+                    if (t <= d || i == _toss.LegDurations.Length - 1)
+                    {
+                        float u = d > 0f ? Math.Clamp(t / d, 0f, 1f) : 1f;
+                        var ground = Vector2.Lerp(_toss.Points[i], _toss.Points[i + 1], u);
+                        float height = 4f * _toss.LegArcHeights[i] * u * (1f - u); // parabola, peak mid-leg
+                        return ground - new Vector2(0f, height);
+                    }
+                    t -= d;
+                }
+                return Position;
+            }
+        }
+
+        /// <summary>Sprite rotation (radians) while spinning through a Major/Severe toss; 0 otherwise.</summary>
+        public float DrawRotation
+        {
+            get
+            {
+                if (_toss == null || _toss.Spins <= 0f || _toss.TotalDuration <= 0f)
+                    return 0f;
+                float p = Math.Clamp((_toss.Elapsed - _toss.Delay) / _toss.TotalDuration, 0f, 1f);
+                float eased = 1f - (1f - p) * (1f - p); // fast off the blast, slowing as it lands
+                float sign = _toss.Points[^1].X < _toss.Points[0].X ? -1f : 1f;
+                return sign * eased * _toss.Spins * MathHelper.TwoPi;
+            }
+        }
+
         public float Scale { get; set; } = 1.0f;  // Per-unit scale multiplier
 
         /// <summary>

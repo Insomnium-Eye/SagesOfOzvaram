@@ -231,6 +231,7 @@ namespace SagesOfOzvaram
 
             var outcomes = AttackResolver.Resolve(caster, null, move, null, _hexGrid, _map, _units);
             SpawnAttackAnimations(caster, move, outcomes);
+            StartKnockbackTosses(outcomes);
             ShowCombatMessage(outcomes.Count > 0
                     ? BuildCombatLogMessage(caster, move, outcomes)
                     : $"{caster.Name}'s {move.Name} lands with no unit nearby.",
@@ -420,18 +421,29 @@ namespace SagesOfOzvaram
             var spec = projectile.Move.Projectile;
             var move = projectile.Move;
 
+            // Farthest first, so units on the rim are pushed clear before the ones nearer the
+            // centre are knocked outward into them.
             var hits = _units
                 .Where(u => u.IsAlive)
                 .Select(u => (Unit: u, Distance: _hexGrid.GetDistance(center.col, center.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row)))
-                .Where(x => x.Distance <= spec.ExplosionRadius)
-                .Select(x => x.Distance <= spec.ExplosionInnerRadius
-                    ? (x.Unit, 1f, spec.InnerStatusChance)
-                    : (x.Unit, spec.OuterDamageMultiplier, spec.OuterStatusChance))
+                .Select(x => (x.Unit, x.Distance, Ring: spec.GetRing(x.Distance)))
+                .Where(x => x.Ring != null)
+                .OrderByDescending(x => x.Distance)
+                .Select(x => (x.Unit, x.Ring.DamageMultiplier, x.Ring.StatusChance, x.Ring.Knockback))
                 .ToList();
 
-            var outcomes = AttackResolver.ResolveExplosion(projectile.Caster, move, hits, _hexGrid, _map, _units);
+            // Where it came from: the previous path tile, or the launch tile if it never moved.
+            var arrivedFrom = projectile.PathIndex > 0 && projectile.Path[projectile.PathIndex] == center
+                ? projectile.Path[projectile.PathIndex - 1]
+                : projectile.PathIndex >= 0 && projectile.Path[projectile.PathIndex] != center ? projectile.Path[projectile.PathIndex]
+                : _hexGrid.WorldToHex(projectile.Caster.Position);
+            if (arrivedFrom == center)
+                arrivedFrom = _hexGrid.WorldToHex(projectile.Caster.Position);
+
+            var outcomes = AttackResolver.ResolveExplosion(projectile.Caster, move, hits, _hexGrid, _map, _units, center, arrivedFrom);
             foreach (var outcome in outcomes.Where(o => o.Hit))
                 SpawnDamageNumber(outcome.Target, outcome.Damage);
+            StartKnockbackTosses(outcomes);
 
             if (spec.PlacesFlames)
             {

@@ -598,6 +598,7 @@ namespace SagesOfOzvaram
             public int Amount;
             public float Elapsed;
             public float Duration;
+            public float StartDelay; // hidden until this much time has passed (e.g. a knockback collision's moment of impact)
         }
 
         private readonly List<ActiveDamageNumber> _activeDamageNumbers = new List<ActiveDamageNumber>();
@@ -1661,7 +1662,10 @@ namespace SagesOfOzvaram
                     // Advance every unit's walk animation (see BaseUnit.SetMovementPath) - a
                     // no-op for anyone not currently mid-move.
                     foreach (var unit in _units)
+                    {
                         unit.UpdateMovementAnimation(deltaTime);
+                        unit.UpdateToss(deltaTime);
+                    }
 
                     // Advance (and drop once finished) every active slash/shooting attack effect.
                     for (int i = _activeAttackEffects.Count - 1; i >= 0; i--)
@@ -1686,7 +1690,7 @@ namespace SagesOfOzvaram
                     for (int i = _activeDamageNumbers.Count - 1; i >= 0; i--)
                     {
                         _activeDamageNumbers[i].Elapsed += deltaTime;
-                        if (_activeDamageNumbers[i].Elapsed >= _activeDamageNumbers[i].Duration)
+                        if (_activeDamageNumbers[i].Elapsed >= _activeDamageNumbers[i].StartDelay + _activeDamageNumbers[i].Duration)
                             _activeDamageNumbers.RemoveAt(i);
                     }
 
@@ -3806,6 +3810,7 @@ namespace SagesOfOzvaram
             ApplyStrayHitsToTrees(aiUnit, move, outcomes);
             ApplyMoveTileEffects(aiUnit, move);
             SpawnAttackAnimations(aiUnit, move, outcomes);
+            StartKnockbackTosses(outcomes);
             ShowCombatMessage(BuildCombatLogMessage(aiUnit, move, outcomes), BuildDamageCalcLines(move, outcomes));
             return true;
         }
@@ -4585,7 +4590,7 @@ namespace SagesOfOzvaram
             float finalScale = 0.15f * unit.Scale;
             var silhouette = GetSilhouetteTexture(unit);
             Vector2 spriteSize = new Vector2(unit.SpriteTexture.Width * finalScale, unit.SpriteTexture.Height * finalScale);
-            Vector2 spritePos = unit.Position - (spriteSize / 2f);
+            Vector2 spritePos = unit.DrawPosition - (spriteSize / 2f);
             _spriteBatch.Draw(silhouette, spritePos, null, new Color(90, 90, 90, 200), 0f,
                             Vector2.Zero, finalScale, SpriteEffects.None, 0f);
         }
@@ -6974,6 +6979,7 @@ namespace SagesOfOzvaram
             ApplyStrayHitsToTrees(_playerUnit, _pendingMove, outcomes);
             ApplyMoveTileEffects(_playerUnit, _pendingMove);
             SpawnAttackAnimations(_playerUnit, _pendingMove, outcomes);
+            StartKnockbackTosses(outcomes);
             ShowCombatMessage(BuildCombatLogMessage(_playerUnit, _pendingMove, outcomes), BuildDamageCalcLines(_pendingMove, outcomes));
 
             // A spell cast successfully - consume it from the hand, same as any card play.
@@ -7061,9 +7067,9 @@ namespace SagesOfOzvaram
         /// so a whiffed swing/shot still visibly happens.
         /// </summary>
         /// <summary>A floating "-N" number that rises and fades above target over 1 second (see ActiveDamageNumber/Draw's rendering of it) - currently only spawned from TriggerTrap, since a normal weapon/spell hit already gets equivalent feedback from its own Slash/Shooting animation plus the combat log, where a trap's trigger has neither.</summary>
-        private void SpawnDamageNumber(BaseUnit target, int amount)
+        private void SpawnDamageNumber(BaseUnit target, int amount, float startDelay = 0f)
         {
-            _activeDamageNumbers.Add(new ActiveDamageNumber { Target = target, Amount = amount, Duration = 1f });
+            _activeDamageNumbers.Add(new ActiveDamageNumber { Target = target, Amount = amount, Duration = 1f, StartDelay = startDelay });
         }
 
         /// <summary>Wired once to BaseUnit.AggroChanged in LoadContent - `unit` is whichever unit's own aggro value just changed (the one the floating icon appears over) and `delta` is the real signed change actually applied, post-clamp. `toward` (whose aggro changed, from this unit's perspective) isn't needed for the indicator itself.</summary>
@@ -7169,6 +7175,72 @@ namespace SagesOfOzvaram
             }
         }
 
+        // Knockback toss tuning (see StartKnockbackTosses).
+        private const float TossBaseLegSeconds = 0.12f;
+        private const float TossSecondsPerTile = 0.075f;
+        private const float TossArcBasePixels = 10f;
+        private const float TossArcPixelsPerTile = 9f;
+        private const float TossArcMaxPixels = 70f;
+
+        /// <summary>
+        /// Animates every knockback in `outcomes` as a toss: the unit (already moved to its landing
+        /// tile for game logic) is drawn flying along its path in arcs - one per leg, so a bounce
+        /// off a wall or unit starts a fresh hop back the other way. Major knockback spins it 2
+        /// full turns in the air, Severe 3. It launches when its hit lands (the hit reaction's
+        /// delay, so a bolt's travel time is respected), and a unit it slams into flinches at the
+        /// moment of impact.
+        /// </summary>
+        private void StartKnockbackTosses(List<AttackOutcome> outcomes)
+        {
+            float tileSpacing = Vector2.Distance(_hexGrid.HexToWorld(0, 0), _hexGrid.HexToWorld(1, 0));
+            if (tileSpacing <= 0f)
+                tileSpacing = 1f;
+
+            foreach (var outcome in outcomes)
+            {
+                var path = outcome.KnockbackPath;
+                if (path == null || path.Count < 2 || outcome.Target == null || !outcome.Target.IsAlive)
+                    continue;
+                if (outcome.KnockbackTiles == 0 && outcome.KnockbackBounces == 0)
+                    continue;
+
+                int legs = path.Count - 1;
+                var durations = new float[legs];
+                var arcs = new float[legs];
+                for (int i = 0; i < legs; i++)
+                {
+                    float legTiles = Vector2.Distance(path[i], path[i + 1]) / tileSpacing;
+                    durations[i] = TossBaseLegSeconds + legTiles * TossSecondsPerTile;
+                    arcs[i] = Math.Min(TossArcMaxPixels, TossArcBasePixels + legTiles * TossArcPixelsPerTile);
+                }
+
+                float delay = _activeHitReactions.Find(h => h.Target == outcome.Target)?.StartDelay ?? 0f;
+                float spins = outcome.KnockbackSeverity switch
+                {
+                    StatusRank.Severe => 3f,
+                    StatusRank.Major => 2f,
+                    _ => 0f,
+                };
+                outcome.Target.StartToss(path, durations, arcs, delay, spins);
+
+                foreach (var hit in outcome.KnockbackCollisions)
+                {
+                    float impactTime = delay + durations.Take(hit.ImpactPathIndex).Sum();
+                    var away = hit.Victim.Position - path[hit.ImpactPathIndex];
+                    _activeHitReactions.Add(new ActiveHitReaction
+                    {
+                        Target = hit.Victim,
+                        Elapsed = 0f,
+                        StartDelay = impactTime,
+                        Duration = HitReactionDuration,
+                        NudgeDirection = away.LengthSquared() > 0.001f ? Vector2.Normalize(away) : Vector2.UnitX,
+                    });
+                    if (hit.Damage > 0)
+                        SpawnDamageNumber(hit.Victim, hit.Damage, impactTime);
+                }
+            }
+        }
+
         /// <summary>A misfired hit (Arcane Barrage) that found no unit on its tile hits a tree there, if any - AttackResolver can't see trees.</summary>
         private void ApplyStrayHitsToTrees(BaseUnit attacker, Move move, List<AttackOutcome> outcomes)
         {
@@ -7221,8 +7293,13 @@ namespace SagesOfOzvaram
                 string crit = o.Crit ? " (crit!)" : "";
                 string status = o.StatusApplied != null ? $", inflicting {o.StatusApplied}" : "";
                 string fainted = o.TargetFainted ? " - fainted!" : "";
+                int wallBounces = o.KnockbackBounces - o.KnockbackCollisions.Count;
+                string bounced = wallBounces switch { <= 0 => "", 1 => " (bounced off a wall)", _ => $" (bounced off walls {wallBounces} times)" };
+                string slams = string.Concat(o.KnockbackCollisions.Select(c =>
+                    $", slamming into {c.Victim.Name} for {c.Damage}{(c.KnockedDown ? " - Knocked Down" : "")}{(c.Fainted ? " - fainted!" : "")}"));
+                string knocked = (o.KnockbackTiles > 0 || o.KnockbackBounces > 0) && !o.TargetFainted ? $", knocked back {o.KnockbackTiles} tile{(o.KnockbackTiles == 1 ? "" : "s")}{bounced}{slams}" : "";
                 string levelUp = o.LeveledUpUnit != null ? $" - {o.LeveledUpUnit.Name} reaches Level {o.LeveledUpUnit.Level}!" : "";
-                return $"{verb} {o.Target.Name} for {o.Damage}{crit}{status}{fainted}{levelUp}";
+                return $"{verb} {o.Target.Name} for {o.Damage}{crit}{status}{knocked}{fainted}{levelUp}";
             });
 
             return $"{attacker.Name} used {move.Name}: {string.Join("; ", parts)}";
@@ -8109,7 +8186,7 @@ namespace SagesOfOzvaram
 
                     // Center sprite on tile
                     Vector2 spriteSize = new Vector2(unit.SpriteTexture.Width * finalScale, unit.SpriteTexture.Height * finalScale);
-                    Vector2 spritePos = unit.Position - (spriteSize / 2f);
+                    Vector2 spritePos = unit.DrawPosition - (spriteSize / 2f);
 
                     // No real greyscale shader exists (or is worth building) for a "simple"
                     // death indicator - tinting toward gray is the same approximation IsFainted
@@ -8153,17 +8230,20 @@ namespace SagesOfOzvaram
                         };
                         foreach (var offset in outlineOffsets)
                         {
-                            _spriteBatch.Draw(silhouette, spritePos + offset, null, outlineColor.Value, 0f,
-                                            Vector2.Zero, finalScale, SpriteEffects.None, 0f);
+                            _spriteBatch.Draw(silhouette, spritePos + spriteSize / 2f + offset, null, outlineColor.Value, unit.DrawRotation,
+                                            new Vector2(silhouette.Width, silhouette.Height) / 2f, finalScale, SpriteEffects.None, 0f);
                         }
                     }
 
-                    _spriteBatch.Draw(unit.SpriteTexture, spritePos, null, spriteTint, 0f,
-                                    Vector2.Zero, finalScale, SpriteEffects.None, 0f);
+                    // Drawn about its centre so a knockback toss can spin it (DrawRotation, 0 normally).
+                    float rotation = unit.DrawRotation;
+                    Vector2 textureCentre = new Vector2(unit.SpriteTexture.Width, unit.SpriteTexture.Height) / 2f;
+                    _spriteBatch.Draw(unit.SpriteTexture, spritePos + spriteSize / 2f, null, spriteTint, rotation,
+                                    textureCentre, finalScale, SpriteEffects.None, 0f);
                 }
                 else if (unit is Portal)
                 {
-                    DrawPortalPlaceholder(unit.Position);
+                    DrawPortalPlaceholder(unit.DrawPosition);
                 }
 
                 DrawFacingIndicator(unit);
@@ -8184,7 +8264,7 @@ namespace SagesOfOzvaram
                         : "";
                     string statusText = unit.IsAlive ? $"{unit.Name}: {unit.HP}/{unit.EffectiveMaxHP}{dispositionSuffix}" : $"{unit.Name}: DEAD";
                     Vector2 textSize = _font.MeasureString(statusText) * 0.4f;
-                    Vector2 textPos = unit.Position - new Vector2(textSize.X / 2f, 48f);
+                    Vector2 textPos = unit.DrawPosition - new Vector2(textSize.X / 2f, 48f);
                     Color textColor = !unit.IsAlive ? Color.DarkRed : (unit.IsFainted ? Color.Gray : Color.White);
                     _spriteBatch.DrawString(_font, statusText, textPos, textColor, 0f, Vector2.Zero, 0.4f, SpriteEffects.None, 0f);
 
@@ -8202,7 +8282,7 @@ namespace SagesOfOzvaram
                         string effectText = string.Join(", ", buffs.Select(e =>
                             e.GrowsOverTime ? $"{e.Name} ({e.Stacks}/{e.MaxStacks})" : e.Name));
                         Vector2 effectTextSize = _font.MeasureString(effectText) * 0.35f;
-                        Vector2 effectTextPos = unit.Position - new Vector2(effectTextSize.X / 2f, 68f);
+                        Vector2 effectTextPos = unit.DrawPosition - new Vector2(effectTextSize.X / 2f, 68f);
                         _spriteBatch.DrawString(_font, effectText, effectTextPos, Color.Cyan, 0f, Vector2.Zero, 0.35f, SpriteEffects.None, 0f);
                     }
                 }
@@ -8250,8 +8330,10 @@ namespace SagesOfOzvaram
             {
                 foreach (var dmg in _activeDamageNumbers)
                 {
-                    float t = MathHelper.Clamp(dmg.Elapsed / dmg.Duration, 0f, 1f);
-                    Vector2 pos = dmg.Target.Position + new Vector2(0f, -40f - 24f * t);
+                    if (dmg.Elapsed < dmg.StartDelay)
+                        continue;
+                    float t = MathHelper.Clamp((dmg.Elapsed - dmg.StartDelay) / dmg.Duration, 0f, 1f);
+                    Vector2 pos = dmg.Target.DrawPosition + new Vector2(0f, -40f - 24f * t);
                     string text = $"-{dmg.Amount}";
                     Vector2 textSize = _font.MeasureString(text) * 0.4f;
                     int alpha = (int)(255 * (1f - t));
@@ -9312,7 +9394,7 @@ namespace SagesOfOzvaram
             }
             totalWidth -= entrySpacing;
 
-            Vector2 origin = unit.Position - new Vector2(totalWidth / 2f, 92f);
+            Vector2 origin = unit.DrawPosition - new Vector2(totalWidth / 2f, 92f);
             float x = origin.X;
 
             for (int i = 0; i < entries.Count; i++)
@@ -9365,14 +9447,14 @@ namespace SagesOfOzvaram
             const float textScale = 0.32f;
             const float lineSpacing = 2f;
 
-            float y = unit.Position.Y - 84f;
+            float y = unit.DrawPosition.Y - 84f;
             foreach (var effect in afflictions)
             {
                 var parts = GetStatusEffectDescriptorParts(unit, effect);
                 string line = parts.Count > 0 ? $"{effect.Name} [{string.Join(", ", parts)}]" : effect.Name;
 
                 Vector2 size = _font.MeasureString(line) * textScale;
-                Vector2 pos = new Vector2(unit.Position.X - size.X / 2f, y);
+                Vector2 pos = new Vector2(unit.DrawPosition.X - size.X / 2f, y);
                 Color lineColor = effect.Type == StatusEffectType.Neutral ? Color.LightSkyBlue : Color.Red;
                 _spriteBatch.DrawString(_font, line, pos, lineColor, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
                 y += size.Y + lineSpacing;
@@ -9389,7 +9471,7 @@ namespace SagesOfOzvaram
             float missingWidth = (unit.EffectiveMaxHP - unit.HP) * pixelsPerPoint;
             float shieldWidth = unit.ShieldPoints * pixelsPerPoint;
 
-            Vector2 barPos = unit.Position - new Vector2(barWidth / 2f, 60f);
+            Vector2 barPos = unit.DrawPosition - new Vector2(barWidth / 2f, 60f);
 
             // Dark background spans HP's own range only (filled + missing) - the shield segment
             // gets its own distinct blue block appended after it, not folded into this backing.
@@ -9422,7 +9504,7 @@ namespace SagesOfOzvaram
             Vector2 neighborCenter = _hexGrid.HexToWorld(neighborCol, neighborRow);
             Vector2 direction = Vector2.Normalize(neighborCenter - tileCenter);
 
-            DrawArrowhead(unit.Position + direction * 18f, direction, Color.Cyan, 6f);
+            DrawArrowhead(unit.DrawPosition + direction * 18f, direction, Color.Cyan, 6f);
         }
 
         /// <summary>
