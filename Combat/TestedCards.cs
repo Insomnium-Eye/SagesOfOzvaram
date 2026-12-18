@@ -54,6 +54,7 @@ namespace SagesOfOzvaram.Combat
             "Teleport Strike",
             "Mana Burn",
             "Arcane Barrage",
+            "Arcane Orb",
         };
     }
 }
