@@ -120,6 +120,13 @@ namespace SagesOfOzvaram.Units
             SpeedReductionTurnsRemaining = Math.Max(SpeedReductionTurnsRemaining, turns);
         }
 
+        /// <summary>Remove Slowed outright (e.g. cleansed - see Combat.Afflictions).</summary>
+        public void ClearSpeedReduction()
+        {
+            SpeedReductionPercent = 0f;
+            SpeedReductionTurnsRemaining = 0;
+        }
+
         public void TickSpeedReduction()
         {
             SpeedReductionTurnsRemaining = Math.Max(0, SpeedReductionTurnsRemaining - 1);
@@ -777,6 +784,14 @@ namespace SagesOfOzvaram.Units
             // all (see Game1.DrawUnitAfflictions/GetStatusEffectDescriptorParts, which special-
             // cases this exact Name since the real -75% isn't a StatusEffect field to read).
             ApplyStatusEffect(new StatusEffect { Name = "Knocked Down", Type = StatusEffectType.Affliction });
+        }
+
+        /// <summary>Clear Knocked Down for free (e.g. cleansed - see Combat.Afflictions), no AP spent.</summary>
+        public void ClearKnockdown()
+        {
+            IsKnockedDown = false;
+            KnockdownStandUpAPCost = 0;
+            RemoveStatusEffect("Knocked Down");
         }
 
         /// <summary>Spend KnockdownStandUpAPCost AP to clear Knocked Down. No-op (returns false) if not knocked down or the AP can't be afforded.</summary>

@@ -627,8 +627,9 @@ namespace SagesOfOzvaram
             }
             if (move.SecondaryStatusEffect != null)
                 tip.Modifier($"{move.SecondaryStatusEffectChance * 100f:0}% chance to inflict {move.SecondaryStatusEffect}{AfflictionScalingNote(move.SecondaryStatusEffectChance, move.HasSecondaryDamage ? move.SecondaryDamageType : move.DamageType)}", null);
-            if (move.HealFlat > 0) tip.Modifier($"Heals {move.HealFlat} HP", true);
-            if (move.HealPercentMaxHP > 0f) tip.Modifier($"Heals {move.HealPercentMaxHP * 100f:0}% max HP", true);
+            string healTypeText = move.HealType.HasValue ? $" ({move.HealType.Value} healing)" : "";
+            if (move.HealFlat > 0) tip.Modifier($"Heals {move.HealFlat} HP{healTypeText}", true);
+            if (move.HealPercentMaxHP > 0f) tip.Modifier($"Heals {move.HealPercentMaxHP * 100f:0}% max HP{healTypeText}", true);
             if (move.GrantedAP > 0) tip.Modifier($"Grants {move.GrantedAP} AP", true);
             if (move.KnockbackBase > 0) tip.Modifier($"Knocks the target back {move.KnockbackBase} tile{(move.KnockbackBase == 1 ? "" : "s")}", null);
             if (move.IgnitesGrassInRadius) tip.Modifier("Sets grass in the area alight", null);

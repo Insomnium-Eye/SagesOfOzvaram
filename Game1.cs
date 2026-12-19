@@ -587,6 +587,8 @@ namespace SagesOfOzvaram
             public float StartDelay;
             public float Duration;
             public Vector2 NudgeDirection; // unit vector pointing away from the attacker
+            public Color Tint = Color.Red;  // red for a hit; a heal's glow uses HealGlowColor instead
+            public float NudgeScale = 1f;   // 0 = no nudge (a heal just glows)
         }
 
         private readonly List<ActiveHitReaction> _activeHitReactions = new List<ActiveHitReaction>();
@@ -599,6 +601,7 @@ namespace SagesOfOzvaram
             public float Elapsed;
             public float Duration;
             public float StartDelay; // hidden until this much time has passed (e.g. a knockback collision's moment of impact)
+            public bool IsHeal;      // drawn as a green "+N" instead of a red "-N"
         }
 
         private readonly List<ActiveDamageNumber> _activeDamageNumbers = new List<ActiveDamageNumber>();
@@ -661,6 +664,7 @@ namespace SagesOfOzvaram
             _console.SummonCallback = DevSummonCommand;
             _console.WeatherCallback = DevWeatherCommand;
             _console.LevelCallback = DevLevelCommand;
+            _console.AfflictCallback = DevAfflictCommand;
             // Every dice roll (see Combat.Dice) shows in the dev console too, not just the terminal.
             Dice.Rolled += line => _console.Log(line);
 
@@ -877,6 +881,8 @@ namespace SagesOfOzvaram
             _skillShotModeActive = false;
             _enchantModeActive = false;
             _enchantTargetUnit = null;
+            _cleanseModeActive = false;
+            _cleanseTarget = null;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -995,6 +1001,8 @@ namespace SagesOfOzvaram
             _skillShotModeActive = false;
             _enchantModeActive = false;
             _enchantTargetUnit = null;
+            _cleanseModeActive = false;
+            _cleanseTarget = null;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -1074,6 +1082,8 @@ namespace SagesOfOzvaram
             _skillShotModeActive = false;
             _enchantModeActive = false;
             _enchantTargetUnit = null;
+            _cleanseModeActive = false;
+            _cleanseTarget = null;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -1748,7 +1758,7 @@ namespace SagesOfOzvaram
                             }
                         }
                     }
-                    else if (_tileMenuActive || IsEnchantWeaponMenuOpen)
+                    else if (_tileMenuActive || IsEnchantWeaponMenuOpen || IsCleanseMenuOpen)
                     {
                         // Camera holds still while the Tile menu is open, so the option list
                         // anchored next to the inspected tile stays put.
@@ -1802,6 +1812,8 @@ namespace SagesOfOzvaram
                                 _skillShotModeActive = false;
                                 _enchantModeActive = false;
                                 _enchantTargetUnit = null;
+                                _cleanseModeActive = false;
+                                _cleanseTarget = null;
                                 _tameBeastModeActive = false;
                                 _trapPlacementModeActive = false;
                                 _leapModeActive = false;
@@ -1846,6 +1858,8 @@ namespace SagesOfOzvaram
                                     _skillShotModeActive = false;
                                     _enchantModeActive = false;
                                     _enchantTargetUnit = null;
+                                    _cleanseModeActive = false;
+                                    _cleanseTarget = null;
                                     _tameBeastModeActive = false;
                                     _trapPlacementModeActive = false;
                                     _leapModeActive = false;
@@ -1969,6 +1983,10 @@ namespace SagesOfOzvaram
                         {
                             HandleEnchantInput(keyboardState, mouseState);
                         }
+                        else if (_cleanseModeActive)
+                        {
+                            HandleCleanseInput(keyboardState, mouseState);
+                        }
                         else if (_skillShotModeActive)
                         {
                             HandleSkillShotInput(keyboardState, mouseState);
@@ -2045,6 +2063,8 @@ namespace SagesOfOzvaram
                         _skillShotModeActive = false;
                         _enchantModeActive = false;
                         _enchantTargetUnit = null;
+                        _cleanseModeActive = false;
+                        _cleanseTarget = null;
                         _tameBeastModeActive = false;
                         _trapPlacementModeActive = false;
                         _leapModeActive = false;
@@ -4305,7 +4325,7 @@ namespace SagesOfOzvaram
         /// mode in the game now behaves identically: wherever the cursor is, the camera already is.
         /// </summary>
         private bool IsTargetingModeActive =>
-            _targetingModeActive || _coneAimingModeActive || _teleportModeActive || _allyTargetModeActive || IsEnchantPickingUnit || _skillShotModeActive ||
+            _targetingModeActive || _coneAimingModeActive || _teleportModeActive || _allyTargetModeActive || IsEnchantPickingUnit || IsCleansePickingUnit || _skillShotModeActive ||
             _tameBeastModeActive || _trapPlacementModeActive || _leapModeActive || _releaseModeActive ||
             _summonPlacementModeActive || _portalPlacementModeActive;
 
@@ -4894,6 +4914,86 @@ namespace SagesOfOzvaram
                 int before = unit.Level;
                 unit.SetLevel(level);
                 output.Add($"{unit.Name}: Level {before} -> {unit.Level}");
+            }
+            return output;
+        }
+
+        /// <summary>
+        /// Dev-console "afflict" handler (see DevConsole.AfflictCallback):
+        /// "afflict" lists units (same UnitIDs as "level") and affliction names;
+        /// "afflict &lt;UnitID/All&gt; &lt;Affliction&gt; [Rank] [Turns]" applies it through
+        /// Combat.Afflictions.Apply. Rank (Weak..Severe, default Weak) only matters for Bleeding,
+        /// Burning and Frostbite; Turns defaults to 3. No source unit, so no aggro is credited.
+        /// </summary>
+        private List<string> DevAfflictCommand(string[] args)
+        {
+            var output = new List<string>();
+            if (_gameState != GameState.Playing || _units.Count == 0)
+            {
+                output.Add("No match running.");
+                return output;
+            }
+
+            const string usage = "Usage: afflict <UnitID/All> <Affliction> [Rank] [Turns] - e.g. 'afflict 2 burning moderate 4'. Type 'afflict' to list UnitIDs and afflictions.";
+            if (args.Length == 0)
+            {
+                output.Add("UnitID  Unit");
+                for (int i = 0; i < _units.Count; i++)
+                    output.Add($"{i + 1,6}  {_units[i].Name}{(_units[i].IsAlive ? "" : " (dead)")}");
+                output.Add("Afflictions: " + string.Join(", ", Afflictions.ConsoleNames));
+                output.Add("Ranked (Weak/Minor/Moderate/Major/Severe): " + string.Join(", ", Afflictions.RankedConsoleNames));
+                output.Add(usage);
+                return output;
+            }
+
+            if (args.Length < 2)
+            {
+                output.Add(usage);
+                return output;
+            }
+
+            List<BaseUnit> targets;
+            if (args[0].Equals("all", StringComparison.OrdinalIgnoreCase))
+                targets = _units.Where(u => u.IsAlive).ToList();
+            else if (int.TryParse(args[0], out int unitId) && unitId >= 1 && unitId <= _units.Count)
+                targets = new List<BaseUnit> { _units[unitId - 1] };
+            else
+            {
+                output.Add($"Unknown UnitID '{args[0]}'. Valid: 1-{_units.Count} or All. Type 'afflict' to list them.");
+                return output;
+            }
+
+            // Optional [Rank] and [Turns], in either order.
+            var rank = StatusRank.Weak;
+            int turns = 3;
+            foreach (var extra in args.Skip(2))
+            {
+                if (int.TryParse(extra, out int t) && t > 0)
+                    turns = t;
+                else if (Enum.TryParse(extra, true, out StatusRank r) && !int.TryParse(extra, out _))
+                    rank = r;
+                else
+                {
+                    output.Add($"Unknown argument '{extra}'. {usage}");
+                    return output;
+                }
+            }
+
+            foreach (var unit in targets)
+            {
+                if (!unit.IsAlive)
+                {
+                    output.Add($"{unit.Name} is dead.");
+                    continue;
+                }
+                string applied = Afflictions.Apply(unit, args[1], rank, turns, null);
+                if (applied == null)
+                {
+                    output.Add($"Unknown affliction '{args[1]}'. Valid: {string.Join(", ", Afflictions.ConsoleNames)}");
+                    return output;
+                }
+                GameLogger.Log($"[console] afflict {unit.Name}: {applied}");
+                output.Add($"{unit.Name}: {applied}");
             }
             return output;
         }
@@ -5734,9 +5834,168 @@ namespace SagesOfOzvaram
 
                 if (_pendingMove.IsBeastBond)
                     ExecuteBeastBond(target);
+                else if (_pendingMove.IsTargetedHeal)
+                    ExecuteTargetedHeal(target);
+                else if (_pendingMove.IsAggroReduction)
+                    ExecuteAggroReduction(target);
                 else
                     ExecuteAllyShield(target);
             }
+        }
+
+        /// <summary>
+        /// Cast an IsTargetedHeal spell (Tez's Mercy, Mercy Reach): opens the ally-targeting mode
+        /// with every living unit within Range, the caster included. Nothing is paid until a target
+        /// is actually picked (ExecuteTargetedHeal), so cancelling costs nothing.
+        /// </summary>
+        private void CastTargetedHeal(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            _allyTargetCandidates = _units.Where(u => u.IsAlive && (u == _playerUnit
+                    || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
+                .ToList();
+
+            _pendingMove = move;
+            _pendingSpellCard = card;
+            _cardMenuActive = false;
+            _allyTargetModeActive = true;
+        }
+
+        /// <summary>
+        /// Heal `target` with _pendingMove through Combat.Healing: refuses (nothing spent) if it's
+        /// already at full HP; otherwise pays AP/MP, heals, shows a green "+N" and a glow in the
+        /// heal's type color, broadcasts healing aggro (+1 to every hostile in range, see
+        /// BroadcastAggroToHostiles) - only when the target is on the caster's own team, consumes the card, and returns to the turn menu.
+        /// </summary>
+        private void ExecuteTargetedHeal(BaseUnit target)
+        {
+            if (target.HP >= target.EffectiveMaxHP)
+            {
+                ShowCombatMessage($"{target.Name} is already at full health.");
+                return;
+            }
+
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
+
+            var result = Healing.Apply(_playerUnit, target, _pendingMove);
+            ShowHealFeedback(target, result);
+            // Healing an enemy or neutral unit generates no aggro (on request) - only heals on
+            // the caster's own team (itself, its summons, its owner) draw attention.
+            if (result.Healed > 0 && GetTeamRoot(target) == GetTeamRoot(_playerUnit))
+                BroadcastAggroToHostiles(_playerUnit, 1);
+
+            string typeText = result.Type.HasValue ? $" {result.Type.Value}" : "";
+            ShowCombatMessage(target == _playerUnit
+                ? $"{_playerUnit.Name} casts {_pendingMove.Name} on themself, restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP})."
+                : $"{_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}, restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP}).");
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Cast an IsAggroReduction spell (Clear Mind): reuses the unit-targeting mode, but lists
+        /// every living enemy or neutral unit (anything off the caster's own team) within Range.
+        /// Nothing is paid until a target is picked (ExecuteAggroReduction).
+        /// </summary>
+        private void CastAggroReduction(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            _allyTargetCandidates = _units.Where(u => u.IsAlive && GetTeamRoot(u) != GetTeamRoot(_playerUnit)
+                    && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
+                .ToList();
+
+            if (_allyTargetCandidates.Count == 0)
+            {
+                ShowCombatMessage($"No enemy or neutral unit in range for {move.Name}.");
+                return;
+            }
+
+            _pendingMove = move;
+            _pendingSpellCard = card;
+            _cardMenuActive = false;
+            _allyTargetModeActive = true;
+        }
+
+        /// <summary>
+        /// Pay AP/MP, consume the card, and lower `target`'s aggro toward the caster by
+        /// _pendingMove.AggroReduction (clamped at 0 by AddAggro). If the target has no aggro
+        /// toward the caster, the spell fails - still spent, same as a missed attack.
+        /// </summary>
+        private void ExecuteAggroReduction(BaseUnit target)
+        {
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
+
+            int before = target.GetAggro(_playerUnit);
+            if (before <= 0)
+            {
+                GameLogger.Log($"[aggro] {_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}: fails (no aggression toward caster)");
+                ShowCombatMessage($"{_playerUnit.Name}'s {_pendingMove.Name} fails - {target.Name} has no aggression toward them.");
+            }
+            else
+            {
+                target.AddAggro(_playerUnit, -_pendingMove.AggroReduction);
+                int after = target.GetAggro(_playerUnit);
+                GameLogger.Log($"[aggro] {_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}: aggro {before} -> {after}");
+                _activeHitReactions.Add(new ActiveHitReaction
+                {
+                    Target = target, Duration = 0.6f, NudgeDirection = Vector2.Zero, NudgeScale = 0f,
+                    Tint = new Color(140, 200, 255),
+                });
+                ShowCombatMessage($"{_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}, calming its aggression ({before} -> {after}).");
+            }
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>Glow color for a heal of this type (gold for Light, soft green for untyped healing).</summary>
+        private static Color HealGlowColor(DamageType? type) => type switch
+        {
+            DamageType.Light => new Color(255, 225, 120),
+            _ => new Color(120, 255, 150),
+        };
+
+        /// <summary>A green "+N" over the healed unit and a short glow in the heal type's color.</summary>
+        private void ShowHealFeedback(BaseUnit target, Healing.HealResult result)
+        {
+            if (result.Healed <= 0)
+                return;
+            _activeDamageNumbers.Add(new ActiveDamageNumber { Target = target, Amount = result.Healed, Duration = 1f, IsHeal = true });
+            _activeHitReactions.Add(new ActiveHitReaction
+            {
+                Target = target,
+                Elapsed = 0f,
+                StartDelay = 0f,
+                Duration = 0.6f,
+                NudgeDirection = Vector2.Zero,
+                NudgeScale = 0f,
+                Tint = HealGlowColor(result.Type),
+            });
         }
 
         /// <summary>Spend _pendingMove's AP/MP, grant target a shield, consume the card, and return to the turn menu.</summary>
@@ -5788,6 +6047,8 @@ namespace SagesOfOzvaram
             _skillShotModeActive = false;
             _enchantModeActive = false;
             _enchantTargetUnit = null;
+            _cleanseModeActive = false;
+            _cleanseTarget = null;
             _pendingMove = null;
             _pendingSpellCard = null;
             _allyTargetCandidates.Clear();
@@ -6897,6 +7158,12 @@ namespace SagesOfOzvaram
                     CastAllyShield(spellCard);
                 else if (spellCard.Effect.IsBeastBond)
                     CastBeastBond(spellCard);
+                else if (spellCard.Effect.IsTargetedHeal)
+                    CastTargetedHeal(spellCard);
+                else if (spellCard.Effect.IsAggroReduction)
+                    CastAggroReduction(spellCard);
+                else if (spellCard.Effect.IsCleanse)
+                    CastCleanse(spellCard);
                 else if (spellCard.Effect.IsEnchantWeapon)
                     CastEnchantWeapon(spellCard);
                 else if (SpellIsSkillShot(spellCard))
@@ -6947,8 +7214,15 @@ namespace SagesOfOzvaram
             // Aggro System (reworked, on request): broadcast the healing/cleanse aggro this cast
             // actually earned - once per target healed/cured, not once per cast (see
             // BroadcastAggroToHostiles).
-            for (int i = 0; i < result.HealedTargets.Count; i++)
+            // Only heals on the caster's own team count - healing an enemy/neutral unit generates no aggro.
+            foreach (var healed in result.HealedTargets.Where(t => GetTeamRoot(t) == GetTeamRoot(_playerUnit)))
                 BroadcastAggroToHostiles(_playerUnit, 1);
+            foreach (var healed in result.HealedTargets)
+                _activeHitReactions.Add(new ActiveHitReaction
+                {
+                    Target = healed, Duration = 0.6f, NudgeDirection = Vector2.Zero, NudgeScale = 0f,
+                    Tint = HealGlowColor(card.Effect.HealType),
+                });
             for (int i = 0; i < result.CuredTargets.Count; i++)
                 BroadcastAggroToHostiles(_playerUnit, 2);
 
@@ -7956,13 +8230,41 @@ namespace SagesOfOzvaram
                 foreach (var candidate in _allyTargetCandidates)
                 {
                     bool hovered = _hexGrid.WorldToHex(candidate.Position) == hoveredHex;
-                    Color fill = hovered ? new Color(160, 255, 170, 180) : new Color(100, 220, 140, 120);
-                    Color outline = hovered ? Color.White : Color.LightGreen;
+                    bool calming = _pendingMove != null && _pendingMove.IsAggroReduction;
+                    Color fill = calming
+                        ? (hovered ? new Color(160, 210, 255, 180) : new Color(100, 160, 230, 120))
+                        : (hovered ? new Color(160, 255, 170, 180) : new Color(100, 220, 140, 120));
+                    Color outline = hovered ? Color.White : (calming ? Color.LightSkyBlue : Color.LightGreen);
                     DrawHexFilled(candidate.Position, fill, outline);
+
+                    // Clear Mind preview: the target's aggro toward the caster, before -> after (or that it would fail).
+                    if (hovered && calming && _font != null)
+                    {
+                        int aggro = candidate.GetAggro(_playerUnit);
+                        string preview = aggro > 0
+                            ? $"Aggro {aggro} -> {Math.Max(0, aggro - _pendingMove.AggroReduction)}"
+                            : "No aggression - will fail";
+                        Vector2 size = _font.MeasureString(preview) * 0.4f;
+                        _spriteBatch.DrawString(_font, preview, candidate.Position + new Vector2(-size.X / 2f, 22f),
+                            aggro > 0 ? Color.LightSkyBlue : Color.Gray, 0f, Vector2.Zero, 0.4f, SpriteEffects.None, 0f);
+                    }
+
+                    // Heal preview: how much this target would actually gain (capped at its max HP).
+                    if (hovered && _font != null && _pendingMove != null && _pendingMove.IsTargetedHeal)
+                    {
+                        int gain = Math.Min(Healing.GetAmount(_pendingMove, candidate), Math.Max(0, candidate.EffectiveMaxHP - candidate.HP));
+                        string preview = gain > 0
+                            ? $"+{gain} HP{(_pendingMove.HealType.HasValue ? $" ({_pendingMove.HealType.Value})" : "")}"
+                            : "Full health";
+                        Vector2 size = _font.MeasureString(preview) * 0.4f;
+                        _spriteBatch.DrawString(_font, preview, candidate.Position + new Vector2(-size.X / 2f, 22f),
+                            gain > 0 ? new Color(120, 255, 150) : Color.Gray, 0f, Vector2.Zero, 0.4f, SpriteEffects.None, 0f);
+                    }
                 }
             }
 
             DrawEnchantTargetHighlights(viewportSize, mouseState);
+            DrawCleanseTargetHighlights(viewportSize, mouseState);
             DrawChannelsAndProjectiles(viewportSize, mouseState);
 
             // Tame Beast targeting - every tameable candidate highlighted amber/gold (distinct
@@ -8202,8 +8504,8 @@ namespace SagesOfOzvaram
                     {
                         float hitT = MathHelper.Clamp((hitReaction.Elapsed - hitReaction.StartDelay) / hitReaction.Duration, 0f, 1f);
                         float intensity = (float)Math.Sin(hitT * MathHelper.Pi);
-                        spritePos += hitReaction.NudgeDirection * intensity * HitReactionNudgeDistance;
-                        spriteTint = Color.Lerp(spriteTint, Color.Red, intensity * 0.8f);
+                        spritePos += hitReaction.NudgeDirection * intensity * HitReactionNudgeDistance * hitReaction.NudgeScale;
+                        spriteTint = Color.Lerp(spriteTint, hitReaction.Tint, intensity * 0.8f);
                     }
 
                     // Team outline - which player's side this unit is on at a glance (a wild,
@@ -8334,11 +8636,12 @@ namespace SagesOfOzvaram
                         continue;
                     float t = MathHelper.Clamp((dmg.Elapsed - dmg.StartDelay) / dmg.Duration, 0f, 1f);
                     Vector2 pos = dmg.Target.DrawPosition + new Vector2(0f, -40f - 24f * t);
-                    string text = $"-{dmg.Amount}";
+                    string text = dmg.IsHeal ? $"+{dmg.Amount}" : $"-{dmg.Amount}";
                     Vector2 textSize = _font.MeasureString(text) * 0.4f;
                     int alpha = (int)(255 * (1f - t));
+                    Color numberColor = dmg.IsHeal ? new Color(90, 255, 120, alpha) : new Color(255, 60, 60, alpha);
                     _spriteBatch.DrawString(_font, text, pos - new Vector2(textSize.X / 2f, 0f),
-                        new Color(255, 60, 60, alpha), 0f, Vector2.Zero, 0.4f, SpriteEffects.None, 0f);
+                        numberColor, 0f, Vector2.Zero, 0.4f, SpriteEffects.None, 0f);
                 }
             }
 
@@ -8448,6 +8751,10 @@ namespace SagesOfOzvaram
                         : $"Click a tile to aim {_pendingMove?.Name} at - it explodes there, or on the first unit/obstacle in its path - E to cancel");
                 else if (IsEnchantPickingUnit)
                     DrawBottomHint(viewportSize, "Select a unit whose weapon to enchant (yourself included) - E to cancel");
+                else if (IsCleansePickingUnit)
+                    DrawBottomHint(viewportSize, "Select a unit to cleanse (yourself included) - E to cancel");
+                else if (IsCleanseMenuOpen)
+                    DrawBottomHint(viewportSize, "W/S or mouse to choose an affliction - E or click to cleanse it");
                 else if (IsEnchantWeaponMenuOpen)
                     DrawBottomHint(viewportSize, "W/S or mouse to choose a weapon - E or click to enchant it");
                 else if (_tameBeastModeActive)
@@ -8492,7 +8799,10 @@ namespace SagesOfOzvaram
             }
 
             if (_gameState == GameState.Playing)
+            {
                 DrawEnchantScreenUI(viewportSize, (float)gameTime.ElapsedGameTime.TotalSeconds);
+                DrawCleanseScreenUI(viewportSize);
+            }
 
             if (_pauseMenuActive)
                 DrawPauseMenu(viewportSize);

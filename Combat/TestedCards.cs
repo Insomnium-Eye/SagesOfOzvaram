@@ -38,6 +38,8 @@ namespace SagesOfOzvaram.Combat
             "Disengage",
             "Arrow Rain",
             "Net Shot",
+            "Tez's Mercy",
+            "Clear Mind",
             "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
             "Track",
             "Vital Shot",

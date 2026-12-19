@@ -120,7 +120,7 @@ namespace SagesOfOzvaram.Combat
 
             PayCost(move, caster);
             int hpBefore = caster.HP;
-            caster.Heal((int)System.Math.Round(caster.EffectiveMaxHP * move.HealPercentMaxHP));
+            Healing.Apply(caster, caster, (int)System.Math.Round(caster.EffectiveMaxHP * move.HealPercentMaxHP), move.HealType, move.Name);
             caster.ApplyStatusEffect(new StatusEffect
             {
                 Name = "Deep Sleep",
@@ -282,12 +282,7 @@ namespace SagesOfOzvaram.Combat
                 // healed (flat per target, regardless of how much HP it restored) - Game1.
                 // ResolveInstantCast does the actual broadcast once it sees HealedTargets, since
                 // only it has the unit list/grid a distance check needs.
-                int hpBeforeHeal = target.HP;
-                if (move.HealFlat > 0)
-                    target.Heal(move.HealFlat);
-                if (move.HealPercentMaxHP > 0f)
-                    target.Heal((int)Math.Round(target.EffectiveMaxHP * move.HealPercentMaxHP));
-                if (target.HP > hpBeforeHeal)
+                if (move.Heals && Healing.Apply(caster, target, move).Healed > 0)
                     healedTargets.Add(target);
 
                 if (move.CuresBleed)

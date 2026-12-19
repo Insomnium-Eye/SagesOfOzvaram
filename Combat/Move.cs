@@ -124,6 +124,41 @@ namespace SagesOfOzvaram.Combat
 
         public bool IsChanneled => ChannelOtherUnitTurns > 0;
 
+        /// <summary>
+        /// The typing of this move's healing (HealFlat/HealPercentMaxHP), like a DamageType for
+        /// damage - e.g. Tez's Mercy heals with Light. Null = plain, untyped healing (first aid,
+        /// rest, potions). See Combat.Healing.
+        /// </summary>
+        public DamageType? HealType { get; init; }
+
+        /// <summary>True if this move heals at all.</summary>
+        public bool Heals => HealFlat > 0 || HealPercentMaxHP > 0f;
+
+        /// <summary>
+        /// A pure single-target heal cast on a unit within Range (e.g. Tez's Mercy, Mercy Reach):
+        /// picked through Game1's ally-targeting mode, resolved by Combat.Healing. Excludes
+        /// self-only (Range 0) and adjacent-ally (HitsAllAdjacent) heals, which SpellCaster casts
+        /// instantly, and anything that also deals damage.
+        /// </summary>
+        public bool IsTargetedHeal => Heals && TargetsAllies && Range > 0 && !HitsAllAdjacent && BaseDamage == 0;
+
+        /// <summary>
+        /// How much this move lowers a single enemy/neutral target's aggro toward the caster
+        /// (e.g. Clear Mind, 5). 0 = not an aggro-reduction move. Cast through
+        /// Game1.CastAggroReduction; fails if the target has no aggro toward the caster.
+        /// </summary>
+        public int AggroReduction { get; init; }
+
+        /// <summary>
+        /// A single-target cleanse (e.g. Minor Cleanse): removes ONE affliction of the caster's
+        /// choice from a unit within Range, costing MPCost plus that affliction's own cleanse cost
+        /// (Combat.Afflictions.CleanseCost). Cast through Game1.CastCleanse.
+        /// </summary>
+        public bool IsCleanse { get; init; }
+
+        /// <summary>True for a single-target "calm this enemy/neutral unit" move (see AggroReduction).</summary>
+        public bool IsAggroReduction => AggroReduction > 0;
+
         /// <summary>Skill shot: aimed at a TILE within Range, not a unit (see Game1.CastSkillShot). Projectile moves are always tile-targeted too.</summary>
         public bool TargetsTile { get; init; }
 
@@ -440,7 +475,8 @@ namespace SagesOfOzvaram.Combat
               DamagePerTargetMP = DamagePerTargetMP,
               HitCountMin = HitCountMin, HitCountMax = HitCountMax, PerHitDamageVariance = PerHitDamageVariance,
               MisfireChance = MisfireChance, MisfireRadius = MisfireRadius,
-              AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale };
+              AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale,
+              HealType = HealType, AggroReduction = AggroReduction, IsCleanse = IsCleanse };
         }
 
         /// <summary>

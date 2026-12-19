@@ -372,25 +372,27 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Cleric,
             new Move("Tez's Mercy", "A quiet blessing from the god of light.",
                 apCost: 1, mpCost: 3, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                healPercentMaxHP: 0.15f, targetsAllies: true),
+                healPercentMaxHP: 0.15f, targetsAllies: true)
+            { HealType = DamageType.Light },
             "imgs/Cards/Spells/TezsMercy_CardArt");
 
         public static readonly SpellCard ClearMind = new SpellCard(
             "Clear Mind",
-            "A measured breath and a prayer to still the soul: reduce an ally's aggression toward the caster by 5 for 2 turns.",
+            "A measured breath and a prayer to still the soul: reduce an enemy or neutral target's aggression toward the caster by 5. Fails if the target has no aggression toward the caster.",
             HeroClass.Cleric,
             new Move("Clear Mind", "Still the heart so the mind may focus.",
-                apCost: 1, mpCost: 2, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true, inflictsStatusEffect: "Calmed", statusDurationTurns: 2),
+                apCost: 1, mpCost: 2, range: 3, baseAccuracy: 1f, baseDamage: 0)
+            { AggroReduction = 5 },
             "imgs/Cards/Spells/ClearMind_CardArt");
 
         public static readonly SpellCard MinorCleanse = new SpellCard(
             "Minor Cleanse",
-            "Purify the target of a single affliction, expending MP equal to the removed affliction's cost.",
+            "Purify the target of a single affliction of your choice, expending MP equal to the removed affliction's cost (Weak 1, Minor 2, Moderate 3, Major 4, Severe 5; 2 if it has no severity).",
             HeroClass.Cleric,
             new Move("Minor Cleanse", "Wash away the rot within the spirit.",
-                apCost: 1, mpCost: 2, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true),
+                apCost: 1, mpCost: 0, range: 3, baseAccuracy: 1f, baseDamage: 0,
+                targetsAllies: true)
+            { IsCleanse = true },
             "imgs/Cards/Spells/MinorCleanse_CardArt");
 
         public static readonly SpellCard RadiantBolt = new SpellCard(
@@ -445,7 +447,8 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Cleric,
             new Move("Mercy Reach", "Faith carries farther than the hand can reach.",
                 apCost: 1, mpCost: 3, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                healPercentMaxHP: 0.10f, targetsAllies: true),
+                healPercentMaxHP: 0.10f, targetsAllies: true)
+            { HealType = DamageType.Light },
             "imgs/Cards/Spells/MercyReach_CardArt");
 
         public static readonly SpellCard Purify = new SpellCard(
@@ -511,7 +514,8 @@ namespace SagesOfOzvaram.Combat
             new Move("Sunflare Touch", "Light that heals the faithful and burns the impure.",
                 apCost: 1, mpCost: 4, range: 2, baseAccuracy: 0.80f, baseDamage: 4,
                 intelligenceDivisor: 5f, damageType: DamageType.Magical,
-                healFlat: 8, targetsAllies: true),
+                healFlat: 8, targetsAllies: true)
+            { HealType = DamageType.Light },
             "imgs/Cards/Spells/SunflareTouch_CardArt");
 
         // --- Warrior Spells: buffs (self/allies), summoned weapons/shields/armor, weapon techniques ---
