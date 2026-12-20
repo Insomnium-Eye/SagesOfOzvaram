@@ -73,6 +73,7 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnEnded += CountChannelTurn;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedChannelsAndProjectiles;
             _turnSystem.UnitTurnEnded += TickRollingDurations;
+            _turnSystem.UnitTurnStarted += TickRevealZones;
         }
 
         private static readonly Random SilenceRandom = new Random();
@@ -125,6 +126,8 @@ namespace SagesOfOzvaram
             _channels.Clear();
             _projectiles.Clear();
             _explosionFlashes.Clear();
+            _revealZones.Clear();
+            _revealModeActive = false;
             _skillShotModeActive = false;
             _skillShotValidTiles.Clear();
         }

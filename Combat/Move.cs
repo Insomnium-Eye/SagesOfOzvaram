@@ -156,6 +156,27 @@ namespace SagesOfOzvaram.Combat
         /// </summary>
         public bool IsCleanse { get; init; }
 
+        /// <summary>
+        /// A buff cast on one unit of the caster's own team within Range (the caster included),
+        /// e.g. Blessing of Light: builds the StatusEffect to apply, given the caster. Null = not
+        /// a targeted buff. Cast through Game1.CastTargetedBuff.
+        /// </summary>
+        public Func<BaseUnit, StatusEffect> TargetedBuff { get; init; }
+
+        public bool IsTargetedBuff => TargetedBuff != null;
+
+        /// <summary>
+        /// Reveal spell (e.g. Hallowed Ward): &gt;0 = cast on any tile within Range, making every
+        /// tile within this radius of it fully visible to the caster's team for RevealTurns of
+        /// the caster's own turns. See Game1.CastReveal.
+        /// </summary>
+        public int RevealRadius { get; init; }
+
+        /// <summary>How many of the caster's own turns a RevealRadius area lasts.</summary>
+        public int RevealTurns { get; init; }
+
+        public bool IsReveal => RevealRadius > 0;
+
         /// <summary>True for a single-target "calm this enemy/neutral unit" move (see AggroReduction).</summary>
         public bool IsAggroReduction => AggroReduction > 0;
 
@@ -476,7 +497,8 @@ namespace SagesOfOzvaram.Combat
               HitCountMin = HitCountMin, HitCountMax = HitCountMax, PerHitDamageVariance = PerHitDamageVariance,
               MisfireChance = MisfireChance, MisfireRadius = MisfireRadius,
               AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale,
-              HealType = HealType, AggroReduction = AggroReduction, IsCleanse = IsCleanse };
+              HealType = HealType, AggroReduction = AggroReduction, IsCleanse = IsCleanse, TargetedBuff = TargetedBuff,
+              RevealRadius = RevealRadius, RevealTurns = RevealTurns };
         }
 
         /// <summary>

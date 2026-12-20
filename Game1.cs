@@ -883,6 +883,7 @@ namespace SagesOfOzvaram
             _enchantTargetUnit = null;
             _cleanseModeActive = false;
             _cleanseTarget = null;
+            _revealModeActive = false;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -1003,6 +1004,7 @@ namespace SagesOfOzvaram
             _enchantTargetUnit = null;
             _cleanseModeActive = false;
             _cleanseTarget = null;
+            _revealModeActive = false;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -1084,6 +1086,7 @@ namespace SagesOfOzvaram
             _enchantTargetUnit = null;
             _cleanseModeActive = false;
             _cleanseTarget = null;
+            _revealModeActive = false;
             _tameBeastModeActive = false;
             _trapPlacementModeActive = false;
             _leapModeActive = false;
@@ -1553,9 +1556,12 @@ namespace SagesOfOzvaram
             // Escape mid-match opens the pause menu (Resume / Restart Match / Quit Game - see
             // Game1.PauseMenu.cs); on the other screens it still quits straight away.
             bool escapePressed = keyboardState.IsKeyDown(Keys.Escape) && !_previousKeyboardState.IsKeyDown(Keys.Escape);
-            if (GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed
-                || (escapePressed && _gameState != GameState.Playing))
+            bool gamepadBack = GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed;
+            if (gamepadBack || (escapePressed && _gameState != GameState.Playing))
+            {
+                Console.WriteLine($"[exit] quitting: {(gamepadBack ? $"gamepad Back button ({GamePad.GetCapabilities(PlayerIndex.One).DisplayName})" : $"Escape on {_gameState}")}");
                 Exit();
+            }
 
             if (_gameState == GameState.Playing && (_pauseMenuActive || escapePressed))
             {
@@ -1814,6 +1820,7 @@ namespace SagesOfOzvaram
                                 _enchantTargetUnit = null;
                                 _cleanseModeActive = false;
                                 _cleanseTarget = null;
+                                _revealModeActive = false;
                                 _tameBeastModeActive = false;
                                 _trapPlacementModeActive = false;
                                 _leapModeActive = false;
@@ -1860,6 +1867,7 @@ namespace SagesOfOzvaram
                                     _enchantTargetUnit = null;
                                     _cleanseModeActive = false;
                                     _cleanseTarget = null;
+                                    _revealModeActive = false;
                                     _tameBeastModeActive = false;
                                     _trapPlacementModeActive = false;
                                     _leapModeActive = false;
@@ -1987,6 +1995,10 @@ namespace SagesOfOzvaram
                         {
                             HandleCleanseInput(keyboardState, mouseState);
                         }
+                        else if (_revealModeActive)
+                        {
+                            HandleRevealInput(keyboardState, mouseState);
+                        }
                         else if (_skillShotModeActive)
                         {
                             HandleSkillShotInput(keyboardState, mouseState);
@@ -2065,6 +2077,7 @@ namespace SagesOfOzvaram
                         _enchantTargetUnit = null;
                         _cleanseModeActive = false;
                         _cleanseTarget = null;
+                        _revealModeActive = false;
                         _tameBeastModeActive = false;
                         _trapPlacementModeActive = false;
                         _leapModeActive = false;
@@ -4141,7 +4154,8 @@ namespace SagesOfOzvaram
 
             var unitHex = _hexGrid.WorldToHex(unit.Position);
             bool revealed = _units.Any(u => u.IsAlive && GetTeamRoot(u) == viewerTeam
-                && _hexGrid.GetDistance(unitHex.col, unitHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= invisibility.InvisibilityRevealRange);
+                && _hexGrid.GetDistance(unitHex.col, unitHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= invisibility.InvisibilityRevealRange)
+                || IsRevealedForTeam(viewerTeam, unitHex); // a reveal spell (e.g. Hallowed Ward) sees through it
 
             return !revealed;
         }
@@ -4325,7 +4339,7 @@ namespace SagesOfOzvaram
         /// mode in the game now behaves identically: wherever the cursor is, the camera already is.
         /// </summary>
         private bool IsTargetingModeActive =>
-            _targetingModeActive || _coneAimingModeActive || _teleportModeActive || _allyTargetModeActive || IsEnchantPickingUnit || IsCleansePickingUnit || _skillShotModeActive ||
+            _targetingModeActive || _coneAimingModeActive || _teleportModeActive || _allyTargetModeActive || IsEnchantPickingUnit || IsCleansePickingUnit || _revealModeActive || _skillShotModeActive ||
             _tameBeastModeActive || _trapPlacementModeActive || _leapModeActive || _releaseModeActive ||
             _summonPlacementModeActive || _portalPlacementModeActive;
 
@@ -4474,6 +4488,7 @@ namespace SagesOfOzvaram
                         visible.Add(hex);
                 }
             }
+            visible.UnionWith(GetRevealedTilesForTeam(teamRoot)); // reveal spells (e.g. Hallowed Ward)
             return visible;
         }
 
@@ -4506,6 +4521,7 @@ namespace SagesOfOzvaram
                         silhouette.Add(hex);
                 }
             }
+            silhouette.UnionWith(GetRevealedTilesForTeam(teamRoot)); // reveal spells (e.g. Hallowed Ward)
             return silhouette;
         }
 
@@ -5838,6 +5854,8 @@ namespace SagesOfOzvaram
                     ExecuteTargetedHeal(target);
                 else if (_pendingMove.IsAggroReduction)
                     ExecuteAggroReduction(target);
+                else if (_pendingMove.IsTargetedBuff)
+                    ExecuteTargetedBuff(target);
                 else
                     ExecuteAllyShield(target);
             }
@@ -5898,6 +5916,58 @@ namespace SagesOfOzvaram
             ShowCombatMessage(target == _playerUnit
                 ? $"{_playerUnit.Name} casts {_pendingMove.Name} on themself, restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP})."
                 : $"{_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}, restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP}).");
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Cast an IsTargetedBuff spell (Blessing of Light): opens the ally-targeting mode with
+        /// every living unit on the caster's own team within Range, the caster included.
+        /// Nothing is paid until a target is picked (ExecuteTargetedBuff).
+        /// </summary>
+        private void CastTargetedBuff(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            _allyTargetCandidates = _units.Where(u => u.IsAlive && GetTeamRoot(u) == GetTeamRoot(_playerUnit)
+                    && (u == _playerUnit || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
+                .ToList();
+
+            _pendingMove = move;
+            _pendingSpellCard = card;
+            _cardMenuActive = false;
+            _allyTargetModeActive = true;
+        }
+
+        /// <summary>Pay AP/MP, apply _pendingMove.TargetedBuff to `target` (recasting refreshes it), glow, consume the card, back to the turn menu.</summary>
+        private void ExecuteTargetedBuff(BaseUnit target)
+        {
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
+
+            var effect = _pendingMove.TargetedBuff(_playerUnit);
+            target.ApplyStatusEffect(effect);
+            GameLogger.Log($"[buff] {_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}: {effect.Name} ({string.Join(", ", GetStatusEffectDescriptorParts(target, effect))}) for {effect.TurnsRemaining} turns");
+
+            _activeHitReactions.Add(new ActiveHitReaction
+            {
+                Target = target, Duration = 0.6f, NudgeDirection = Vector2.Zero, NudgeScale = 0f,
+                Tint = effect.WeaponOnHitDamageType == DamageType.Light && effect.WeaponOnHitFlatDamage > 0 ? new Color(255, 225, 120) : new Color(160, 220, 255),
+            });
+
+            string who = target == _playerUnit ? "themself" : target.Name;
+            ShowCombatMessage($"{_playerUnit.Name} casts {_pendingMove.Name} on {who}: {effect.Name} ({string.Join(", ", GetStatusEffectDescriptorParts(target, effect))}) for {effect.TurnsRemaining} turns.");
 
             if (_pendingSpellCard != null)
                 RemoveCardFromHand(_pendingSpellCard);
@@ -6049,6 +6119,7 @@ namespace SagesOfOzvaram
             _enchantTargetUnit = null;
             _cleanseModeActive = false;
             _cleanseTarget = null;
+            _revealModeActive = false;
             _pendingMove = null;
             _pendingSpellCard = null;
             _allyTargetCandidates.Clear();
@@ -7164,6 +7235,10 @@ namespace SagesOfOzvaram
                     CastAggroReduction(spellCard);
                 else if (spellCard.Effect.IsCleanse)
                     CastCleanse(spellCard);
+                else if (spellCard.Effect.IsTargetedBuff)
+                    CastTargetedBuff(spellCard);
+                else if (spellCard.Effect.IsReveal)
+                    CastReveal(spellCard);
                 else if (spellCard.Effect.IsEnchantWeapon)
                     CastEnchantWeapon(spellCard);
                 else if (SpellIsSkillShot(spellCard))
@@ -7400,9 +7475,13 @@ namespace SagesOfOzvaram
                 // A magical bolt (e.g. Arcane Missile, Frost Blast) reads as a glowing
                 // purple/blue orb instead of the plain yellow every physical projectile
                 // (arrow/bolt/bullet) uses - simple, but enough to tell them apart at a glance.
-                Color projectileColor = move.DamageType == DamageType.Magical
-                    ? new Color(170, 100, 255)
-                    : Color.Yellow;
+                // Light (e.g. Radiant Bolt) is a pale gold-white beam.
+                Color projectileColor = move.DamageType switch
+                {
+                    DamageType.Magical => new Color(170, 100, 255),
+                    DamageType.Light => new Color(255, 245, 200),
+                    _ => Color.Yellow,
+                };
 
                 // Each hit of a multi-hit move is its own projectile, animated per the move's own
                 // settings: launched one stagger after the previous, curving to a random side.
@@ -8265,6 +8344,7 @@ namespace SagesOfOzvaram
 
             DrawEnchantTargetHighlights(viewportSize, mouseState);
             DrawCleanseTargetHighlights(viewportSize, mouseState);
+            DrawRevealZonesAndPreview(viewportSize, mouseState);
             DrawChannelsAndProjectiles(viewportSize, mouseState);
 
             // Tame Beast targeting - every tameable candidate highlighted amber/gold (distinct
@@ -8744,13 +8824,19 @@ namespace SagesOfOzvaram
                 else if (_teleportModeActive)
                     DrawBottomHint(viewportSize, "Click a highlighted tile to blink there - E to cancel");
                 else if (_allyTargetModeActive)
-                    DrawBottomHint(viewportSize, "Select a target to shield (yourself included) - E to cancel");
+                    DrawBottomHint(viewportSize, _pendingMove == null || _pendingMove.IsAllyShield
+                        ? "Select a target to shield (yourself included) - E to cancel"
+                        : _pendingMove.IsAggroReduction
+                            ? $"Select an enemy or neutral unit to cast {_pendingMove.Name} on - E to cancel"
+                            : $"Select a target for {_pendingMove.Name} - E to cancel");
                 else if (_skillShotModeActive)
                     DrawBottomHint(viewportSize, _pendingMove != null && _pendingMove.TeleportsCaster
                         ? $"Click an empty tile to teleport to - everything adjacent is hit - E to cancel"
                         : $"Click a tile to aim {_pendingMove?.Name} at - it explodes there, or on the first unit/obstacle in its path - E to cancel");
                 else if (IsEnchantPickingUnit)
                     DrawBottomHint(viewportSize, "Select a unit whose weapon to enchant (yourself included) - E to cancel");
+                else if (_revealModeActive)
+                    DrawBottomHint(viewportSize, $"Click a tile to reveal everything within {_pendingMove?.RevealRadius} tiles of it - E to cancel");
                 else if (IsCleansePickingUnit)
                     DrawBottomHint(viewportSize, "Select a unit to cleanse (yourself included) - E to cancel");
                 else if (IsCleanseMenuOpen)
@@ -9486,6 +9572,7 @@ namespace SagesOfOzvaram
             if (effect.InvisibilityRevealRange > 0) parts.Add($"hidden beyond {effect.InvisibilityRevealRange} tiles");
             if (effect.SilhouetteExtraRangeOverride > 0) parts.Add($"Silhouette Zone widened to {effect.SilhouetteExtraRangeOverride} tiles past vision");
             if (effect.GuaranteesNextAttackCritAndHit) parts.Add("next attack is a guaranteed hit + crit");
+            if (effect.WeaponOnHitFlatDamage > 0) parts.Add($"+{effect.WeaponOnHitFlatDamage} {effect.WeaponOnHitDamageType} dmg per weapon hit");
             if (effect.RestrictsActions) parts.Add("restricts actions");
             if (effect.PreventsMovement) parts.Add("no movement");
 

@@ -227,6 +227,33 @@ namespace SagesOfOzvaram.Combat
         /// <summary>How many of the victim's own turns this effect has lasted through so far (RollingDuration).</summary>
         public int TurnsServed;
 
+        // ------------------------------------------------------------ Blessed
+
+        public const string BlessedName = "Blessed";
+
+        /// <summary>
+        /// Blessing of Light: +5 DEF, +5 RES, and every landed WEAPON hit the blessed unit makes
+        /// also deals +5 Light damage (its own RES-mitigated hit, like Enchant Weapon's), for
+        /// `durationTurns` of the blessed unit's own turns. Recasting refreshes it.
+        /// </summary>
+        public static StatusEffect CreateBlessed(BaseUnit source, int durationTurns) => new StatusEffect
+        {
+            Name = BlessedName,
+            Type = StatusEffectType.Buff,
+            TurnsRemaining = durationTurns,
+            DefenseBonus = 5,
+            ResistanceBonus = 5,
+            WeaponOnHitFlatDamage = 5,
+            WeaponOnHitDamageType = DamageType.Light,
+            Source = source,
+        };
+
+        /// <summary>&gt;0 = every landed hit this unit makes WITH A WEAPON also deals this much extra WeaponOnHitDamageType damage, mitigated on its own (e.g. Blessed: +5 Light). See Combat.AttackResolver.</summary>
+        public int WeaponOnHitFlatDamage;
+
+        /// <summary>Damage type for WeaponOnHitFlatDamage.</summary>
+        public DamageType WeaponOnHitDamageType = DamageType.Light;
+
         // ------------------------------------------------------------ Ice Nova
 
         /// <summary>Frost Nova's affliction: -5% Speed and -5% Evasion for its duration.</summary>

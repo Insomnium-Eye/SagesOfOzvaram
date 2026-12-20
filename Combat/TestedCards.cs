@@ -40,6 +40,9 @@ namespace SagesOfOzvaram.Combat
             "Net Shot",
             "Tez's Mercy",
             "Clear Mind",
+            "Minor Cleanse",
+            "Radiant Bolt",
+            "Blessing of Light",
             "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
             "Track",
             "Vital Shot",

@@ -459,6 +459,16 @@ namespace SagesOfOzvaram.Combat
                     outcome.ModifierHits.Add((modifier.Name, extra, mitigation));
                     outcome.Damage += extra;
                 }
+
+                // Buffs on the ATTACKER that imbue whatever weapon it swings (e.g. Blessed: +5 Light).
+                foreach (var effect in attacker.StatusEffects.Where(e => e.WeaponOnHitFlatDamage > 0).ToList())
+                {
+                    if (!target.IsAlive)
+                        break;
+                    var mitigation = target.TakeDamage(effect.WeaponOnHitFlatDamage, effect.WeaponOnHitDamageType, attacker);
+                    outcome.ModifierHits.Add((effect.Name, effect.WeaponOnHitFlatDamage, mitigation));
+                    outcome.Damage += effect.WeaponOnHitFlatDamage;
+                }
             }
 
             // A move's own second damage component (e.g. Ice Spike: Frost main hit + a little

@@ -397,11 +397,11 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard RadiantBolt = new SpellCard(
             "Radiant Bolt",
-            "A disciplined beam of holy light: deals 5 + INT/5 LIGHT damage to a target.",
+            "A disciplined beam of holy light: deals 5 + INT/5 light damage to a target within 4 tiles.",
             HeroClass.Cleric,
             new Move("Radiant Bolt", "A narrow shaft of pure, sacred light.",
                 apCost: 1, mpCost: 3, range: 4, baseAccuracy: 0.85f, baseDamage: 5,
-                intelligenceDivisor: 5f, damageType: DamageType.Magical,
+                intelligenceDivisor: 5f, damageType: DamageType.Light,
                 animationType: AttackAnimationType.Shooting),
             "imgs/Cards/Spells/RadiantBolt_CardArt");
 
@@ -411,16 +411,17 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Cleric,
             new Move("Blessing of Light", "Set the beloved in a holy glow.",
                 apCost: 1, mpCost: 4, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true, inflictsStatusEffect: "Blessed", statusDurationTurns: 2),
+                targetsAllies: true, statusDurationTurns: 2)
+            { TargetedBuff = caster => StatusEffect.CreateBlessed(caster, 2) },
             "imgs/Cards/Spells/BlessingOfLight_CardArt");
 
         public static readonly SpellCard HallowedWard = new SpellCard(
             "Hallowed Ward",
-            "Shroud the caster in a soft halo of protection: +DEF/+RES for 2 turns.",
+            "Cast holy light on any tile within 15 tiles: everything within 4 tiles of it is revealed to your team for 2 turns - fog lifted, hidden and invisible units exposed.",
             HeroClass.Cleric,
-            new Move("Hallowed Ward", "A quiet shield woven from faith.",
-                apCost: 1, mpCost: 3, range: 0, baseAccuracy: 1f, baseDamage: 0,
-                inflictsStatusEffect: "Ward", statusDurationTurns: 2),
+            new Move("Hallowed Ward", "Let no shadow keep its secrets.",
+                apCost: 1, mpCost: 3, range: 15, baseAccuracy: 1f, baseDamage: 0)
+            { RevealRadius = 4, RevealTurns = 2 },
             "imgs/Cards/Spells/HallowedWard_CardArt");
 
         public static readonly SpellCard TezsVigil = new SpellCard(
