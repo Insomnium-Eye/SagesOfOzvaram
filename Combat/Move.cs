@@ -177,6 +177,37 @@ namespace SagesOfOzvaram.Combat
 
         public bool IsReveal => RevealRadius > 0;
 
+        /// <summary>
+        /// Light beam (e.g. Dawnfire Smite): &gt;0 = cast on a tile within Range; strikes whoever
+        /// is there (this move's damage as Light, plus Blind) and then stays on that tile for
+        /// this many of the caster's own turns, hurting enemies and healing allies who pass
+        /// through or stand in it. See Game1.LightBeam.cs.
+        /// </summary>
+        public int LightBeamTurns { get; init; }
+
+        public bool IsLightBeam => LightBeamTurns > 0;
+
+        /// <summary>Heal INT scaling: a heal adds the healer's INT / this on top of HealFlat (0 = none). E.g. Mercy Reach.</summary>
+        public float HealIntelligenceDivisor { get; init; }
+
+        /// <summary>HealFlat plus the healer's INT scaling (HealIntelligenceDivisor), before any max-HP cap.</summary>
+        public int GetHealFlat(BaseUnit healer) =>
+            HealFlat + (HealIntelligenceDivisor > 0f && healer != null ? (int)(healer.EffectiveIntelligence / HealIntelligenceDivisor) : 0);
+
+        /// <summary>
+        /// Pull to caster (e.g. Mercy Reach): the targeted ally is pulled to a free tile adjacent
+        /// to the caster, passing through every tile on the way (the movement rule, see
+        /// Game1.Movement.cs). Handled in Game1.ExecuteTargetedHeal.
+        /// </summary>
+        public bool PullsToCaster { get; init; }
+
+        /// <summary>
+        /// A next-turn AP grant cast on ANY living unit within Range, the caster included (e.g.
+        /// Tez's Vigil) - picked through Game1's ally-targeting mode. A Range 0 AP grant (Second
+        /// Wind) stays caster-only and instant, through SpellCaster.CastSelfUtility.
+        /// </summary>
+        public bool IsTargetedAPGrant => GrantedAP > 0 && Range > 0 && !HitsAllAdjacent && BaseDamage == 0;
+
         /// <summary>True for a single-target "calm this enemy/neutral unit" move (see AggroReduction).</summary>
         public bool IsAggroReduction => AggroReduction > 0;
 
@@ -498,7 +529,8 @@ namespace SagesOfOzvaram.Combat
               MisfireChance = MisfireChance, MisfireRadius = MisfireRadius,
               AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale,
               HealType = HealType, AggroReduction = AggroReduction, IsCleanse = IsCleanse, TargetedBuff = TargetedBuff,
-              RevealRadius = RevealRadius, RevealTurns = RevealTurns };
+              RevealRadius = RevealRadius, RevealTurns = RevealTurns, LightBeamTurns = LightBeamTurns,
+              HealIntelligenceDivisor = HealIntelligenceDivisor, PullsToCaster = PullsToCaster };
         }
 
         /// <summary>

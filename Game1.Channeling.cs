@@ -70,10 +70,12 @@ namespace SagesOfOzvaram
 
         private void HookChannelingEvents()
         {
+            HookMovementRule();
             _turnSystem.UnitTurnEnded += CountChannelTurn;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedChannelsAndProjectiles;
             _turnSystem.UnitTurnEnded += TickRollingDurations;
             _turnSystem.UnitTurnStarted += TickRevealZones;
+            _turnSystem.UnitTurnStarted += OnUnitTurnStartedLightBeams;
         }
 
         private static readonly Random SilenceRandom = new Random();
@@ -127,6 +129,7 @@ namespace SagesOfOzvaram
             _projectiles.Clear();
             _explosionFlashes.Clear();
             _revealZones.Clear();
+            _lightBeams.Clear();
             _revealModeActive = false;
             _skillShotModeActive = false;
             _skillShotValidTiles.Clear();
@@ -228,9 +231,21 @@ namespace SagesOfOzvaram
             var move = _pendingMove;
             var card = _pendingSpellCard;
 
-            caster.Position = _hexGrid.HexToWorld(tile.col, tile.row);
+            // Movement rule: the caster passes through every tile on the way; a trap there
+            // stops it early and the strike goes off from wherever it ended up.
+            var intended = tile;
+            tile = MoveUnitStraightTo(caster, tile, MovementKind.Teleport);
             ReleasePinOnMovedTarget(caster);
-            ShowCombatMessage($"{caster.Name} teleports to ({tile.col}, {tile.row})!");
+            if (!caster.IsAlive)
+            {
+                if (card != null)
+                    RemoveCardFromHand(card);
+                CancelSkillShot(returnToCardMenu: false);
+                return;
+            }
+            ShowCombatMessage(tile == intended
+                ? $"{caster.Name} teleports to ({tile.col}, {tile.row})!"
+                : $"{caster.Name}'s teleport is cut short at ({tile.col}, {tile.row})!");
 
             var outcomes = AttackResolver.Resolve(caster, null, move, null, _hexGrid, _map, _units);
             SpawnAttackAnimations(caster, move, outcomes);

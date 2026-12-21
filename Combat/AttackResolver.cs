@@ -206,10 +206,10 @@ namespace SagesOfOzvaram.Combat
             var attackerHex = grid.WorldToHex(attacker.Position);
             var primaryHex = grid.WorldToHex(primaryTarget.Position);
             int range = move.GetEffectiveRange(attacker, null);
-            BaseUnit attackerTeam = attacker.Owner ?? attacker;
+            BaseUnit attackerTeam = attacker.TeamRoot;
 
             var extras = allUnits.Where(u => u != attacker && u != primaryTarget && u.IsAlive
-                    && (u.Owner ?? u) != attackerTeam
+                    && u.TeamRoot != attackerTeam
                     && grid.GetDistance(attackerHex.col, attackerHex.row, grid.WorldToHex(u.Position).col, grid.WorldToHex(u.Position).row) <= range)
                 .OrderBy(u => grid.GetDistance(primaryHex.col, primaryHex.row, grid.WorldToHex(u.Position).col, grid.WorldToHex(u.Position).row))
                 .Take(2)
@@ -720,6 +720,9 @@ namespace SagesOfOzvaram.Combat
                     break;
 
                 current = next;
+                attacker.Position = grid.HexToWorld(current.col, current.row);
+                if (UnitMovement.Enter(attacker, current, MovementKind.Advance))
+                    break; // movement rule: a trap/beam on the way can stop the thrust there
             }
 
             attacker.Position = grid.HexToWorld(current.col, current.row);

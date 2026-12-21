@@ -117,6 +117,16 @@ namespace SagesOfOzvaram.Combat
                 current = next;
                 travelled++;
                 remaining--;
+
+                // Movement rule (UnitMovement): the unit physically flies through every tile -
+                // each one it enters gets its interactions now (light beams, traps). A trap
+                // snapping shut, or the unit dying, ends the flight right there.
+                target.Position = grid.HexToWorld(current.col, current.row);
+                if (UnitMovement.Enter(target, current, MovementKind.Knockback))
+                {
+                    GameLogger.Log($"[knockback] {target.Name}'s flight is stopped at {current}");
+                    break;
+                }
             }
 
             path.Add(grid.HexToWorld(current.col, current.row));

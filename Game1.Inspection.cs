@@ -67,6 +67,8 @@ namespace SagesOfOzvaram
             if (_trees.Any(t => t.Tile == hex))
                 effects.Add(Bullet().Add("Blocked by a tree", RichColors.Bad,
                     new Tooltip("Blocked").Line("A tree stands here. Units can't enter until it's cut down or burned away.")));
+            if (DescribeLightBeam(hex) is string beamText)
+                effects.Add(Bullet().Add("Pillar of light", RichColors.Good, new Tooltip("Pillar of light").Line(beamText)));
             if (_flameTiles.Any(f => f.Tile == hex))
                 effects.Add(Bullet().Add("On fire", RichColors.Bad, FlamesTooltip(_flameTiles.First(f => f.Tile == hex))));
             if (tile != null)
@@ -337,7 +339,7 @@ namespace SagesOfOzvaram
             lines.Add(new RichLine().Add(DescribeUnitIdentity(unit), RichColors.Muted));
             lines.Add(TypeLine(unit));
             if (GetTeamOutlineColor(unit).HasValue)
-                lines.Add(new RichLine().Add("Faction: ", RichColors.Muted).Add(GetTeamRoot(unit).Class.ToString()));
+                lines.Add(new RichLine().Add("Faction: ", RichColors.Muted).Add((unit.Owner ?? unit).Class.ToString()));
 
             // Racial traits
             var race = RaceCatalog.GetModifiers(unit.Race);

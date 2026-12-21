@@ -19,13 +19,13 @@ namespace SagesOfOzvaram.Combat
             public bool WasWasted => Attempted > 0 && Healed == 0;
         }
 
-        /// <summary>How much `move` heals `target` for, before the max-HP cap: HealFlat + HealPercentMaxHP of the target's max HP.</summary>
-        public static int GetAmount(Move move, BaseUnit target) =>
-            move.HealFlat + (int)Math.Round(target.EffectiveMaxHP * move.HealPercentMaxHP);
+        /// <summary>How much `move` heals `target` for, before the max-HP cap: HealFlat (+ the healer's INT scaling, see Move.GetHealFlat) + HealPercentMaxHP of the target's max HP.</summary>
+        public static int GetAmount(Move move, BaseUnit target, BaseUnit healer = null) =>
+            move.GetHealFlat(healer) + (int)Math.Round(target.EffectiveMaxHP * move.HealPercentMaxHP);
 
         /// <summary>Heal `target` by `move`'s amount, typed by move.HealType.</summary>
         public static HealResult Apply(BaseUnit healer, BaseUnit target, Move move) =>
-            Apply(healer, target, GetAmount(move, target), move.HealType, move.Name);
+            Apply(healer, target, GetAmount(move, target, healer), move.HealType, move.Name);
 
         /// <summary>Heal `target` by `amount` (capped at its max HP), logging who healed whom, with what, and how much.</summary>
         public static HealResult Apply(BaseUnit healer, BaseUnit target, int amount, DamageType? type, string sourceName)

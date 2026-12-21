@@ -92,7 +92,11 @@ namespace SagesOfOzvaram
             {
                 Vector2 viewportSize = new Vector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
                 var clickedHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
-                if (_revealValidTiles.Contains(clickedHex))
+                if (!_revealValidTiles.Contains(clickedHex))
+                    return;
+                if (_pendingMove.IsLightBeam)
+                    ExecuteLightBeam(clickedHex);
+                else
                     ExecuteReveal(clickedHex);
             }
         }
@@ -165,7 +169,7 @@ namespace SagesOfOzvaram
             var hoveredHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
             if (!_revealValidTiles.Contains(hoveredHex))
                 return;
-            foreach (var hex in _hexGrid.GetHexesInRadius(hoveredHex.col, hoveredHex.row, _pendingMove.RevealRadius))
+            foreach (var hex in _hexGrid.GetHexesInRadius(hoveredHex.col, hoveredHex.row, _pendingMove.IsReveal ? _pendingMove.RevealRadius : 0))
             {
                 if (!_hexGrid.IsInBounds(hex.col, hex.row))
                     continue;

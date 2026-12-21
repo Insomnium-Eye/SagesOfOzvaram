@@ -43,6 +43,7 @@ namespace SagesOfOzvaram.Combat
             "Minor Cleanse",
             "Radiant Bolt",
             "Blessing of Light",
+            "Hallowed Ward",
             "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
             "Track",
             "Vital Shot",

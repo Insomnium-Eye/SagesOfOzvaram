@@ -1,0 +1,136 @@
+using System;
+using System.Linq;
+using SagesOfOzvaram.Combat;
+using SagesOfOzvaram.Maps;
+using SagesOfOzvaram.Units;
+
+namespace SagesOfOzvaram
+{
+    /// <summary>
+    /// The movement rule (see Combat.UnitMovement): every kind of movement carries the unit
+    /// through each tile on the way, and each tile it enters gets its interactions at that
+    /// moment. Walking (MoveUnitTowards), knockback (Knockback.ApplyPush), charges/thrusts
+    /// (AttackResolver.ApplyAdvance), blinks, leaps, teleports and Release all go through here.
+    /// </summary>
+    public partial class Game1
+    {
+        private void HookMovementRule() => UnitMovement.TileEntered = OnUnitEnteredTile;
+
+        /// <summary>
+        /// `unit` has just entered `tile`: a light beam there affects it, then a trap there
+        /// triggers. Returns true if the movement must stop here (a trap was sprung, or the
+        /// unit died).
+        /// </summary>
+        private bool OnUnitEnteredTile(BaseUnit unit, (int col, int row) tile, MovementKind kind)
+        {
+            if (unit == null || !unit.IsAlive)
+                return true;
+
+            var beam = _lightBeams.FirstOrDefault(b => b.Tile == tile);
+            if (beam != null)
+            {
+                GameLogger.Log($"[move] {unit.Name} passes through the {beam.SourceName} beam at ({tile.col},{tile.row}) ({kind})");
+                ApplyLightBeamTo(beam, unit);
+                if (!unit.IsAlive)
+                    return true;
+            }
+
+            var trap = _placedTraps.FirstOrDefault(t => _hexGrid.GetDistance(t.Tile.col, t.Tile.row, tile.col, tile.row) <= t.Range);
+            if (trap != null)
+            {
+                GameLogger.Log($"[move] {unit.Name} springs {trap.Name} at ({tile.col},{tile.row}) ({kind}) - movement stops there");
+                TriggerTrap(trap, unit);
+                return true;
+            }
+
+            return !unit.IsAlive;
+        }
+
+        /// <summary>
+        /// Carry `unit` in a straight line to `destination` (teleports, blinks, leaps, Release),
+        /// passing through every tile between. Places it on the tile where it actually ended
+        /// (earlier than `destination` if a trap stopped it or it died on the way) and returns
+        /// that tile.
+        /// </summary>
+        private (int col, int row) MoveUnitStraightTo(BaseUnit unit, (int col, int row) destination, MovementKind kind)
+        {
+            var start = _hexGrid.WorldToHex(unit.Position);
+            if (start == destination)
+                return destination;
+
+            var line = UnitMovement.StraightLine(_hexGrid, start, destination);
+            int stopIndex = UnitMovement.Traverse(unit, line, kind);
+            var end = line[stopIndex];
+            unit.Position = _hexGrid.HexToWorld(end.col, end.row);
+            if (end != destination)
+                GameLogger.Log($"[move] {unit.Name}'s {kind} toward ({destination.col},{destination.row}) is cut short at ({end.col},{end.row})");
+            return end;
+        }
+
+        /// <summary>
+        /// Mercy Reach (Move.PullsToCaster): pull ally `target` to the free tile next to the
+        /// caster closest to it - flying through every tile on the way, so beams/traps there
+        /// apply - then heal it a little (Move.GetHealFlat). Refused, nothing spent, if there's
+        /// nothing to do: already adjacent (or no free tile beside the caster) and at full HP.
+        /// </summary>
+        private void ExecuteMercyPull(BaseUnit target)
+        {
+            var move = _pendingMove;
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            var targetHex = _hexGrid.WorldToHex(target.Position);
+            bool adjacent = _hexGrid.GetDistance(casterHex.col, casterHex.row, targetHex.col, targetHex.row) <= 1;
+
+            (int col, int row)? landing = null;
+            if (!adjacent)
+            {
+                var occupied = GetDestinationBlockingTiles(target);
+                var free = _hexGrid.GetNeighbors(casterHex.col, casterHex.row)
+                    .Where(n => _hexGrid.IsInBounds(n.col, n.row) && Pathfinder.IsPassable(_hexGrid, _map, n.col, n.row, occupied))
+                    .OrderBy(n => _hexGrid.GetDistance(n.col, n.row, targetHex.col, targetHex.row))
+                    .ToList();
+                if (free.Count > 0)
+                    landing = free[0];
+            }
+
+            bool canHeal = target.HP < target.EffectiveMaxHP;
+            if (landing == null && !canHeal)
+            {
+                ShowCombatMessage(adjacent
+                    ? $"{target.Name} is already at your side and at full health."
+                    : $"There's no room beside {_playerUnit.Name} to pull {target.Name} to, and they're at full health.");
+                return;
+            }
+
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(move, null));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - move.MPCost);
+
+            if (landing != null)
+            {
+                // Pulled away: a pin it was holding, or one holding it, breaks.
+                target.RemoveStatusEffect("Pinning");
+                var end = MoveUnitStraightTo(target, landing.Value, MovementKind.Pull);
+                ReleasePinOnMovedTarget(target);
+                GameLogger.Log($"[pull] {_playerUnit.Name}'s {move.Name} pulls {target.Name} from ({targetHex.col},{targetHex.row}) to ({end.col},{end.row})");
+                if (target.IsAlive)
+                    ShowCombatMessage(end == landing.Value
+                        ? $"{_playerUnit.Name} pulls {target.Name} to their side!"
+                        : $"{_playerUnit.Name} pulls {target.Name}, but the pull is cut short at ({end.col}, {end.row})!");
+            }
+            else if (!adjacent)
+                ShowCombatMessage($"There's no room beside {_playerUnit.Name} to pull {target.Name} to.");
+
+            if (target.IsAlive && canHeal)
+            {
+                var result = Healing.Apply(_playerUnit, target, move);
+                ShowHealFeedback(target, result);
+                if (result.Healed > 0 && GetTeamRoot(target) == GetTeamRoot(_playerUnit))
+                    BroadcastAggroToHostiles(_playerUnit, 1);
+                ShowCombatMessage($"{_playerUnit.Name}'s {move.Name} restores {result.Healed} Light HP to {target.Name} ({target.HP}/{target.EffectiveMaxHP}).");
+            }
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+    }
+}

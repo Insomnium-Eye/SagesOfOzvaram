@@ -426,30 +426,32 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard TezsVigil = new SpellCard(
             "Tez's Vigil",
-            "Stand in prayer through the next heartbeat: the caster gains 2 AP on their next turn.",
+            "Stand in prayer over a unit within 3 tiles (yourself included): it gains 2 AP on its next turn.",
             HeroClass.Cleric,
             new Move("Tez's Vigil", "A faithful watch against the dark.",
-                apCost: 1, mpCost: 2, range: 0, baseAccuracy: 1f, baseDamage: 0,
+                apCost: 1, mpCost: 2, range: 3, baseAccuracy: 1f, baseDamage: 0,
                 grantedAP: 2),
             "imgs/Cards/Spells/TezsVigil_CardArt");
 
         public static readonly SpellCard DawnfireSmite = new SpellCard(
             "Dawnfire Smite",
-            "A focused blast of divine flame: deal 7 + INT/4 LIGHT damage to a target.",
+            "Call a pillar of dawn light onto a tile within 5 tiles: an enemy there takes 7 + INT/4 Light damage and is Blinded for 2 turns. "
+                + "The beam stands for 5 turns - enemies passing through or standing in it take half that damage, allies are slightly healed (5% max HP).",
             HeroClass.Cleric,
             new Move("Dawnfire Smite", "A crack of sunrise, forged into judgment.",
-                apCost: 1, mpCost: 4, range: 4, baseAccuracy: 0.82f, baseDamage: 7,
-                intelligenceDivisor: 4f, damageType: DamageType.Magical),
+                apCost: 1, mpCost: 4, range: 5, baseAccuracy: 1f, baseDamage: 7,
+                intelligenceDivisor: 4f, damageType: DamageType.Light, targetsAllies: true)
+            { LightBeamTurns = 5 },
             "imgs/Cards/Spells/DawnfireSmite_CardArt");
 
         public static readonly SpellCard MercyReach = new SpellCard(
             "Mercy Reach",
-            "Extend Tez's hand across a short distance: heal an ally within 3 tiles for 10% of their max HP.",
+            "Extend Tez's hand to an ally within 5 tiles: pull them to your side and mend them slightly (2 + INT/6 LIGHT healing).",
             HeroClass.Cleric,
             new Move("Mercy Reach", "Faith carries farther than the hand can reach.",
-                apCost: 1, mpCost: 3, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                healPercentMaxHP: 0.10f, targetsAllies: true)
-            { HealType = DamageType.Light },
+                apCost: 1, mpCost: 3, range: 5, baseAccuracy: 1f, baseDamage: 0,
+                healFlat: 2, targetsAllies: true)
+            { HealType = DamageType.Light, HealIntelligenceDivisor = 6f, PullsToCaster = true },
             "imgs/Cards/Spells/MercyReach_CardArt");
 
         public static readonly SpellCard Purify = new SpellCard(

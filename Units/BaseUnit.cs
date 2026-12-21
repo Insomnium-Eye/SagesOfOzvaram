@@ -532,6 +532,23 @@ namespace SagesOfOzvaram.Units
         public BaseUnit Owner { get; set; }
 
         /// <summary>
+        /// Team grouping for independent units (heroes): units sharing a TeamLeader are allies -
+        /// e.g. Debug mode's two teams (Sorcerer + Hunter, Warrior + Cleric). Null = the unit is
+        /// its own team (the FFA default). A summon follows its Owner's team (see TeamRoot).
+        /// </summary>
+        public BaseUnit TeamLeader { get; set; }
+
+        /// <summary>The unit that stands for this unit's whole team: its Owner (if a summon), then that unit's TeamLeader if it has one. Two units are allies iff their TeamRoots match.</summary>
+        public BaseUnit TeamRoot
+        {
+            get
+            {
+                var root = Owner ?? this;
+                return root.TeamLeader ?? root;
+            }
+        }
+
+        /// <summary>
         /// How this unit acts on its own turn if it's a summon (Owner != null) - see
         /// SummonBehavior for what each value means and which are actually wired up to anything
         /// yet (today: only ControllableBySummoner is). Meaningless for a hero (Owner == null);

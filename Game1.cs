@@ -1,4 +1,4 @@
-using Microsoft.Xna.Framework;
+﻿using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using SagesOfOzvaram.Maps;
@@ -697,6 +697,27 @@ namespace SagesOfOzvaram
         /// <summary>
         /// Spawn units in random corners of the map (avoiding water and mountains).
         /// </summary>
+        /// <summary>
+        /// Debug mode's two teams: Sorcerer + Hunter vs Warrior + Cleric (BaseUnit.TeamLeader).
+        /// Allies can't target each other with attacks, ally spells reach them, AI won't attack
+        /// them, they share fog-of-war sight and they're outlined in the same team colour.
+        /// </summary>
+        private void AssignDebugTeams()
+        {
+            var sorcerer = _units.FirstOrDefault(u => u.Class == HeroClass.Sorcerer);
+            var warrior = _units.FirstOrDefault(u => u.Class == HeroClass.Warrior);
+            foreach (var unit in _units)
+            {
+                unit.TeamLeader = unit.Class switch
+                {
+                    HeroClass.Sorcerer or HeroClass.Hunter => sorcerer,
+                    HeroClass.Warrior or HeroClass.Cleric => warrior,
+                    _ => null,
+                };
+            }
+            GameLogger.Log("[teams] Debug teams: Sorcerer + Hunter vs Warrior + Cleric");
+        }
+
         private void SpawnUnits()
         {
             Random rand = new Random();
@@ -806,6 +827,7 @@ namespace SagesOfOzvaram
             SpawnUnits();
             foreach (var unit in _units)
                 unit.LoadContent(Content, GraphicsDevice);
+            AssignDebugTeams();
 
             // Every caster starts at Level 20 in Debug, so high-cost cards (Level >= MP cost
             // to cast - e.g. Fireball) can be tested right away. Before the AP/MP override below.
@@ -3503,44 +3525,25 @@ namespace SagesOfOzvaram
 
             var affordablePath = path.Take(lastAffordableIndex + 1).ToList();
 
-            // A placed Trap (see Objects.Trap/CastPlaceTrap) triggers the instant it's reached -
-            // by ANY unit, any team, even Owner's own (nothing is immune by team) - cutting the
-            // move short right there - unit never walks the rest of an already-affordable path
-            // through it, same as a real trap would stop someone mid-stride rather than let them
-            // walk clean through. Range (0 for every current trap) is checked as a hex distance
-            // rather than exact-tile equality, so a future larger-area trap works the same way.
-            int triggerIndex = -1;
-            Trap triggeredTrap = null;
-            for (int i = 0; i < affordablePath.Count; i++)
+            // Movement rule (Game1.Movement.cs / Combat.UnitMovement): the unit passes through
+            // every tile of the path in order, and each tile it enters gets its interactions
+            // right then - light beams hurt/heal it, and a placed Trap (any team's, even its
+            // own) triggers and cuts the walk short on that tile, as does dying on the way.
+            // AP is only charged for the tiles actually walked.
+            affordablePath = affordablePath.Where(t => t != start).ToList();
+            if (affordablePath.Count == 0)
+                return;
+            int stopIndex = UnitMovement.Traverse(unit, affordablePath, MovementKind.Walk);
+            affordablePath = affordablePath.Take(stopIndex + 1).ToList();
+            tiles = 0;
+            water = 0;
+            foreach (var (col, row) in affordablePath)
             {
-                var (col, row) = affordablePath[i];
-                var trap = _placedTraps.FirstOrDefault(t => _hexGrid.GetDistance(t.Tile.col, t.Tile.row, col, row) <= t.Range);
-                if (trap != null)
-                {
-                    triggeredTrap = trap;
-                    triggerIndex = i;
-                    break;
-                }
+                tiles++;
+                if (_map.GetTile(col, row)?.Type == "water")
+                    water++;
             }
-
-            int apCost;
-            if (triggeredTrap != null)
-            {
-                affordablePath = affordablePath.Take(triggerIndex + 1).ToList();
-                tiles = 0;
-                water = 0;
-                foreach (var (col, row) in affordablePath)
-                {
-                    tiles++;
-                    if (_map.GetTile(col, row)?.Type == "water")
-                        water++;
-                }
-                apCost = (int)Math.Ceiling(tiles / (float)tilesPerAP) + water;
-            }
-            else
-            {
-                apCost = (int)Math.Ceiling(tiles / (float)tilesPerAP) + water;
-            }
+            int apCost = (int)Math.Ceiling(tiles / (float)tilesPerAP) + water;
 
             unit.SetMovementPath(affordablePath.Select(hex => _hexGrid.HexToWorld(hex.col, hex.row)));
             unit.SpendAP(apCost, breaksInvisibility: false);
@@ -3555,9 +3558,6 @@ namespace SagesOfOzvaram
             // only moved this turn (no attack, no cast) would be wrongly flagged as having done
             // "nothing" by LogIfAiTurnWasSilent right after a log line proving it actually moved.
             _combatMessagesThisUnitTurn++;
-
-            if (triggeredTrap != null)
-                TriggerTrap(triggeredTrap, unit);
 
             // Open World streaming (on request): only the player's own movement can ever trigger
             // a chunk transition - there's no AI/other units in this mode at all to also check.
@@ -4311,8 +4311,8 @@ namespace SagesOfOzvaram
             ShowCombatMessage($"{ability.Name} can't be used yet - no execution system for that effect.");
         }
 
-        /// <summary>A unit's team identity - itself, or whoever summoned it (see BaseUnit.Owner). Two units are allied iff this is equal for both.</summary>
-        private static BaseUnit GetTeamRoot(BaseUnit unit) => unit.Owner ?? unit;
+        /// <summary>A unit's team identity (BaseUnit.TeamRoot) - whoever summoned it (Owner) or itself, then that unit's TeamLeader if it's on a team (Debug mode's teams). Two units are allied iff this is equal for both.</summary>
+        private static BaseUnit GetTeamRoot(BaseUnit unit) => unit.TeamRoot;
 
         /// <summary>
         /// True while any tile/target-picking targeting mode is open - on request, every one of
@@ -5537,7 +5537,7 @@ namespace SagesOfOzvaram
         {
             _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
             _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
-            _playerUnit.Position = _hexGrid.HexToWorld(destHex.col, destHex.row);
+            MoveUnitStraightTo(_playerUnit, destHex, MovementKind.Teleport);
             ReleasePinOnMovedTarget(_playerUnit);
 
             ShowCombatMessage($"{_playerUnit.Name} uses {_pendingMove.Name}.");
@@ -5631,9 +5631,11 @@ namespace SagesOfOzvaram
         {
             _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
             _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
-            _playerUnit.Position = _hexGrid.HexToWorld(destHex.col, destHex.row);
+            var landed = MoveUnitStraightTo(_playerUnit, destHex, MovementKind.Leap);
 
-            ShowCombatMessage($"{_playerUnit.Name} leaps to open ground.");
+            ShowCombatMessage(landed == destHex
+                ? $"{_playerUnit.Name} leaps to open ground."
+                : $"{_playerUnit.Name}'s leap is cut short at ({landed.col}, {landed.row})!");
             CancelLeap();
         }
 
@@ -5654,9 +5656,29 @@ namespace SagesOfOzvaram
             _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
             _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
 
-            if (target.EffectiveStrength < _playerUnit.EffectiveStrength)
+            // Movement rule: the leap carries the caster through every tile to where it lands
+            // (the target's own tile on a winning pin, else a free tile next to it). If a trap
+            // stops it on the way (or it dies), the leap ends there and nothing else happens.
+            bool pinWins = target.EffectiveStrength < _playerUnit.EffectiveStrength;
+            var leapTargetHex = _hexGrid.WorldToHex(target.Position);
+            (int col, int row) leapLanding = leapTargetHex;
+            if (!pinWins)
             {
-                _playerUnit.Position = target.Position;
+                var occupiedTiles = GetDestinationBlockingTiles(_playerUnit);
+                leapLanding = _hexGrid.GetNeighbors(leapTargetHex.col, leapTargetHex.row)
+                    .First(n => Pathfinder.IsPassable(_hexGrid, _map, n.col, n.row, occupiedTiles));
+            }
+            var leapEnd = MoveUnitStraightTo(_playerUnit, leapLanding, MovementKind.Leap);
+            if (leapEnd != leapLanding || !_playerUnit.IsAlive)
+            {
+                if (_playerUnit.IsAlive)
+                    ShowCombatMessage($"{_playerUnit.Name}'s leap is cut short at ({leapEnd.col}, {leapEnd.row})!");
+                CancelLeap();
+                return;
+            }
+
+            if (pinWins)
+            {
                 target.ApplyKnockdown(1);
                 target.ApplyAfflictionPlacementAggro(_playerUnit); // Aggro System: Leap's pin bypasses AttackResolver too
                 _playerUnit.ApplyStatusEffect(new StatusEffect
@@ -5670,11 +5692,6 @@ namespace SagesOfOzvaram
             }
             else
             {
-                var occupied = GetDestinationBlockingTiles(_playerUnit);
-                var targetHex = _hexGrid.WorldToHex(target.Position);
-                var landingHex = _hexGrid.GetNeighbors(targetHex.col, targetHex.row)
-                    .First(n => Pathfinder.IsPassable(_hexGrid, _map, n.col, n.row, occupied));
-                _playerUnit.Position = _hexGrid.HexToWorld(landingHex.col, landingHex.row);
                 ShowCombatMessage($"{_playerUnit.Name} leaps onto {target.Name}, but can't bring them down.");
             }
 
@@ -5743,8 +5760,8 @@ namespace SagesOfOzvaram
             var pinning = _playerUnit.StatusEffects.FirstOrDefault(e => e.Name == "Pinning");
             string targetName = pinning?.PinnedTarget?.Name ?? "its grip";
 
-            _playerUnit.Position = _hexGrid.HexToWorld(destHex.col, destHex.row);
             _playerUnit.RemoveStatusEffect("Pinning");
+            MoveUnitStraightTo(_playerUnit, destHex, MovementKind.Step);
             ShowCombatMessage($"{_playerUnit.Name} releases {targetName}.");
 
             CancelRelease();
@@ -5856,6 +5873,8 @@ namespace SagesOfOzvaram
                     ExecuteAggroReduction(target);
                 else if (_pendingMove.IsTargetedBuff)
                     ExecuteTargetedBuff(target);
+                else if (_pendingMove.IsTargetedAPGrant)
+                    ExecuteTargetedAPGrant(target);
                 else
                     ExecuteAllyShield(target);
             }
@@ -5881,6 +5900,17 @@ namespace SagesOfOzvaram
             _allyTargetCandidates = _units.Where(u => u.IsAlive && (u == _playerUnit
                     || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
                 .ToList();
+            // A pull (Mercy Reach) is ally-only: the caster's own team, not the caster itself.
+            if (move.PullsToCaster)
+            {
+                _allyTargetCandidates = _allyTargetCandidates
+                    .Where(u => u != _playerUnit && GetTeamRoot(u) == GetTeamRoot(_playerUnit)).ToList();
+                if (_allyTargetCandidates.Count == 0)
+                {
+                    ShowCombatMessage($"No ally within range for {move.Name}.");
+                    return;
+                }
+            }
 
             _pendingMove = move;
             _pendingSpellCard = card;
@@ -5896,6 +5926,12 @@ namespace SagesOfOzvaram
         /// </summary>
         private void ExecuteTargetedHeal(BaseUnit target)
         {
+            if (_pendingMove.PullsToCaster)
+            {
+                ExecuteMercyPull(target);
+                return;
+            }
+
             if (target.HP >= target.EffectiveMaxHP)
             {
                 ShowCombatMessage($"{target.Name} is already at full health.");
@@ -5968,6 +6004,57 @@ namespace SagesOfOzvaram
 
             string who = target == _playerUnit ? "themself" : target.Name;
             ShowCombatMessage($"{_playerUnit.Name} casts {_pendingMove.Name} on {who}: {effect.Name} ({string.Join(", ", GetStatusEffectDescriptorParts(target, effect))}) for {effect.TurnsRemaining} turns.");
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Cast an IsTargetedAPGrant spell (Tez's Vigil): opens the ally-targeting mode with
+        /// every living unit within Range - any team, the caster included. Nothing is paid until
+        /// a target is picked (ExecuteTargetedAPGrant).
+        /// </summary>
+        private void CastTargetedAPGrant(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            _allyTargetCandidates = _units.Where(u => u.IsAlive && (u == _playerUnit
+                    || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
+                .ToList();
+
+            _pendingMove = move;
+            _pendingSpellCard = card;
+            _cardMenuActive = false;
+            _allyTargetModeActive = true;
+        }
+
+        /// <summary>Pay AP/MP, queue _pendingMove.GrantedAP onto `target`'s next turn (BaseUnit.BonusAPNextTurn, stacks), glow, consume the card, back to the turn menu.</summary>
+        private void ExecuteTargetedAPGrant(BaseUnit target)
+        {
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
+
+            target.BonusAPNextTurn += _pendingMove.GrantedAP;
+            GameLogger.Log($"[ap] {_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}: +{_pendingMove.GrantedAP} AP next turn (queued total +{target.BonusAPNextTurn})");
+
+            _activeHitReactions.Add(new ActiveHitReaction
+            {
+                Target = target, Duration = 0.6f, NudgeDirection = Vector2.Zero, NudgeScale = 0f,
+                Tint = new Color(255, 225, 120),
+            });
+
+            string who = target == _playerUnit ? "themself" : target.Name;
+            ShowCombatMessage($"{_playerUnit.Name} casts {_pendingMove.Name} on {who}: +{_pendingMove.GrantedAP} AP next turn.");
 
             if (_pendingSpellCard != null)
                 RemoveCardFromHand(_pendingSpellCard);
@@ -7237,8 +7324,12 @@ namespace SagesOfOzvaram
                     CastCleanse(spellCard);
                 else if (spellCard.Effect.IsTargetedBuff)
                     CastTargetedBuff(spellCard);
+                else if (spellCard.Effect.IsLightBeam)
+                    CastLightBeam(spellCard);
                 else if (spellCard.Effect.IsReveal)
                     CastReveal(spellCard);
+                else if (spellCard.Effect.IsTargetedAPGrant)
+                    CastTargetedAPGrant(spellCard);
                 else if (spellCard.Effect.IsEnchantWeapon)
                     CastEnchantWeapon(spellCard);
                 else if (SpellIsSkillShot(spellCard))
@@ -8331,7 +8422,7 @@ namespace SagesOfOzvaram
                     // Heal preview: how much this target would actually gain (capped at its max HP).
                     if (hovered && _font != null && _pendingMove != null && _pendingMove.IsTargetedHeal)
                     {
-                        int gain = Math.Min(Healing.GetAmount(_pendingMove, candidate), Math.Max(0, candidate.EffectiveMaxHP - candidate.HP));
+                        int gain = Math.Min(Healing.GetAmount(_pendingMove, candidate, _playerUnit), Math.Max(0, candidate.EffectiveMaxHP - candidate.HP));
                         string preview = gain > 0
                             ? $"+{gain} HP{(_pendingMove.HealType.HasValue ? $" ({_pendingMove.HealType.Value})" : "")}"
                             : "Full health";
@@ -8344,6 +8435,7 @@ namespace SagesOfOzvaram
 
             DrawEnchantTargetHighlights(viewportSize, mouseState);
             DrawCleanseTargetHighlights(viewportSize, mouseState);
+            DrawLightBeams(gameTime);
             DrawRevealZonesAndPreview(viewportSize, mouseState);
             DrawChannelsAndProjectiles(viewportSize, mouseState);
 
@@ -8836,7 +8928,9 @@ namespace SagesOfOzvaram
                 else if (IsEnchantPickingUnit)
                     DrawBottomHint(viewportSize, "Select a unit whose weapon to enchant (yourself included) - E to cancel");
                 else if (_revealModeActive)
-                    DrawBottomHint(viewportSize, $"Click a tile to reveal everything within {_pendingMove?.RevealRadius} tiles of it - E to cancel");
+                    DrawBottomHint(viewportSize, _pendingMove != null && _pendingMove.IsLightBeam
+                        ? $"Click a tile to call down {_pendingMove.Name} - E to cancel"
+                        : $"Click a tile to reveal everything within {_pendingMove?.RevealRadius} tiles of it - E to cancel");
                 else if (IsCleansePickingUnit)
                     DrawBottomHint(viewportSize, "Select a unit to cleanse (yourself included) - E to cancel");
                 else if (IsCleanseMenuOpen)
@@ -9454,7 +9548,7 @@ namespace SagesOfOzvaram
             // line and that outline always agree). Omitted entirely for a free-standing, untamed
             // Wild creature - it isn't on anyone's team yet, same reasoning as its missing outline.
             if (GetTeamOutlineColor(unit).HasValue)
-                lines.Add($"Faction: {GetTeamRoot(unit).Class}");
+                lines.Add($"Faction: {(unit.Owner ?? unit).Class}");
 
             lines.Add($"Type: {string.Join(", ", unit.Types)}");
 
@@ -10213,7 +10307,7 @@ namespace SagesOfOzvaram
             if (damage > 0)
                 return damage.ToString();
             if (move.HealFlat > 0)
-                return move.HealFlat.ToString();
+                return move.GetHealFlat(caster).ToString();
             if (move.HealPercentMaxHP > 0f)
                 return $"{(int)(move.HealPercentMaxHP * 100f)}%";
             if (move.GrantedAP > 0)
