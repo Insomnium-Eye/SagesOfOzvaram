@@ -5993,17 +5993,21 @@ namespace SagesOfOzvaram
             _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
 
             var effect = _pendingMove.TargetedBuff(_playerUnit);
+            if (effect.Rolling != null && target == _turnSystem.CurrentUnit)
+                effect.SkipNextRollTick = true; // this turn is already under way - it doesn't count toward the duration
             target.ApplyStatusEffect(effect);
-            GameLogger.Log($"[buff] {_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}: {effect.Name} ({string.Join(", ", GetStatusEffectDescriptorParts(target, effect))}) for {effect.TurnsRemaining} turns");
+            string duration = effect.Rolling != null ? effect.Rolling.Describe() : $"{effect.TurnsRemaining} turns";
+            GameLogger.Log($"[buff] {_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}: {effect.Name} ({string.Join(", ", GetStatusEffectDescriptorParts(target, effect))}) for {duration}");
 
             _activeHitReactions.Add(new ActiveHitReaction
             {
                 Target = target, Duration = 0.6f, NudgeDirection = Vector2.Zero, NudgeScale = 0f,
-                Tint = effect.WeaponOnHitDamageType == DamageType.Light && effect.WeaponOnHitFlatDamage > 0 ? new Color(255, 225, 120) : new Color(160, 220, 255),
+                Tint = (effect.WeaponOnHitDamageType == DamageType.Light && effect.WeaponOnHitFlatDamage > 0) || effect.TurnStartEndHealType == DamageType.Light
+                    ? new Color(255, 225, 120) : new Color(160, 220, 255),
             });
 
             string who = target == _playerUnit ? "themself" : target.Name;
-            ShowCombatMessage($"{_playerUnit.Name} casts {_pendingMove.Name} on {who}: {effect.Name} ({string.Join(", ", GetStatusEffectDescriptorParts(target, effect))}) for {effect.TurnsRemaining} turns.");
+            ShowCombatMessage($"{_playerUnit.Name} casts {_pendingMove.Name} on {who}: {effect.Name} ({string.Join(", ", GetStatusEffectDescriptorParts(target, effect))}) for {duration}.");
 
             if (_pendingSpellCard != null)
                 RemoveCardFromHand(_pendingSpellCard);
@@ -9658,6 +9662,7 @@ namespace SagesOfOzvaram
                     parts.Add($"{(modifier >= 0f ? "+" : "-")}{Math.Abs(modifier) * 100f:0}% {damageType} dmg taken");
             if (effect.ZeroesEvasion) parts.Add($"-{unit.Evasion} EVA");
             if (effect.HealPercentMaxHPPerTurn > 0f) parts.Add($"heals {effect.HealPercentMaxHPPerTurn * 100f:0}% max HP/turn");
+            if (effect.TurnStartEndHeal > 0) parts.Add($"+{effect.TurnStartEndHeal}{(effect.TurnStartEndHealType.HasValue ? " " + effect.TurnStartEndHealType.Value : "")} HP at turn start and end");
             if (effect.DamagePercentMaxHPPerTick > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerTick * 100f:0}% HP/turn");
             if (effect.DamagePercentMaxHPPerAction > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerAction * 100f:0}% HP/action");
             if (effect.DamageFlatPerAction > 0) parts.Add($"{effect.DamageFlatPerAction} {effect.PerActionDamageType} dmg per action");

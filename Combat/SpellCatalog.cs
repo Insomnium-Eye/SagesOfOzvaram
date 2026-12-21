@@ -454,14 +454,16 @@ namespace SagesOfOzvaram.Combat
             { HealType = DamageType.Light, HealIntelligenceDivisor = 6f, PullsToCaster = true },
             "imgs/Cards/Spells/MercyReach_CardArt");
 
-        public static readonly SpellCard Purify = new SpellCard(
-            "Purify",
-            "A sweeping prayer that strips a single harmful effect from the target, leaving only the strength of their will.",
+        /// <summary>Formerly "Purify" (too close to Minor Cleanse).</summary>
+        public static readonly SpellCard DawnAndDusk = new SpellCard(
+            StatusEffect.DawnAndDuskName,
+            "Bless an ally within 3 tiles (yourself included) with Dawn and Dusk: they recover 4 + INT/4 HP (LIGHT healing) at the start AND end of each of their turns. Lasts 3 turns, then a coin flip each turn to continue, up to 6.",
             HeroClass.Cleric,
-            new Move("Purify", "Cleanse the stain of pain and fear.",
+            new Move(StatusEffect.DawnAndDuskName, "Light at the waking, light at the resting.",
                 apCost: 1, mpCost: 3, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true),
-            "imgs/Cards/Spells/Purify_CardArt");
+                targetsAllies: true)
+            { TargetedBuff = caster => StatusEffect.CreateDawnAndDusk(caster) },
+            "imgs/Cards/Spells/DawnAndDusk_CardArt");
 
         public static readonly SpellCard Consecration = new SpellCard(
             "Consecration",
@@ -857,7 +859,7 @@ namespace SagesOfOzvaram.Combat
             ManaShield, Blink, FlameBurst, IceSpike, ChainLightning, EnchantWeapon,
             Fireball, FrostNova, ArcaneShield, StilledTongue, TeleportStrike, ManaBurn, ArcaneBarrage, ArcaneOrb, // Arcane Barrage took Magic Missile's slot (and ID)
             TezsMercy, ClearMind, MinorCleanse, RadiantBolt, BlessingOfLight, HallowedWard, TezsVigil,
-            DawnfireSmite, MercyReach, Purify, Consecration, GuardianStep, DivineRebuke, HaloOfTez,
+            DawnfireSmite, MercyReach, DawnAndDusk, Consecration, GuardianStep, DivineRebuke, HaloOfTez,
             SanctifiedStrike, SunflareTouch,
             Taunt, Bodyguard, Rage, MightySlash, SummonBlade, SummonShield, ConjureArmor,
             ShieldWall, Whirlwind, Execute, Charge, BattleCry, CounterStance, Disarm, IronWill,

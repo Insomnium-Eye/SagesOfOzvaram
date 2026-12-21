@@ -8,7 +8,7 @@ namespace SagesOfOzvaram.Combat
     /// <summary>
     /// One spell-card deck a unit may cast from: either every card of a class (AllCards) or only
     /// specific named cards from it. A unit can hold several (see BaseUnit.Decks), e.g. a creature
-    /// with its own unique kit that can also cast Fireball (Sorcerer) and Purify (Cleric).
+    /// with its own unique kit that can also cast Fireball (Sorcerer) and Dawn and Dusk (Cleric).
     /// A hero with no custom access gets exactly one: All cards of its own Class.
     /// </summary>
     public sealed class DeckAccess

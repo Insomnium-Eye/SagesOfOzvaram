@@ -227,6 +227,41 @@ namespace SagesOfOzvaram.Combat
         /// <summary>How many of the victim's own turns this effect has lasted through so far (RollingDuration).</summary>
         public int TurnsServed;
 
+        /// <summary>
+        /// Set when a RollingDuration effect lands on the unit whose turn it currently is (e.g.
+        /// a Cleric casting Dawn and Dusk on itself): the end of that partial turn doesn't count
+        /// toward its duration (Game1.TickRollingDurations clears this instead).
+        /// </summary>
+        public bool SkipNextRollTick;
+
+        // ------------------------------------------------------------ Dawn and Dusk
+
+        /// <summary>Dawn and Dusk (Cleric, formerly Purify): Light healing at the start AND end of each of the unit's turns. 3 turns certain, then coin flips, up to 6.</summary>
+        public const string DawnAndDuskName = "Dawn and Dusk";
+        public const int DawnAndDuskBaseHeal = 4;
+        public const float DawnAndDuskIntDivisor = 4f;
+
+        /// <summary>The per-tick heal, fixed when cast: 4 + the caster's INT / 4.</summary>
+        public static int DawnAndDuskHeal(BaseUnit caster) =>
+            DawnAndDuskBaseHeal + (caster != null ? (int)(caster.EffectiveIntelligence / DawnAndDuskIntDivisor) : 0);
+
+        public static StatusEffect CreateDawnAndDusk(BaseUnit source) => new StatusEffect
+        {
+            Name = DawnAndDuskName,
+            Type = StatusEffectType.Buff,
+            TurnsRemaining = -1, // ended by its RollingDuration
+            Rolling = new RollingDuration { GuaranteedTurns = 3, MaxTurns = 6, ContinueChance = 0.5f },
+            TurnStartEndHeal = DawnAndDuskHeal(source),
+            TurnStartEndHealType = DamageType.Light,
+            Source = source,
+        };
+
+        /// <summary>&gt;0 = heals the unit this much at the START and at the END of each of its own turns (Game1.TurnHeals.cs). E.g. Dawn and Dusk.</summary>
+        public int TurnStartEndHeal;
+
+        /// <summary>Heal type of TurnStartEndHeal.</summary>
+        public DamageType? TurnStartEndHealType;
+
         // ------------------------------------------------------------ Blessed
 
         public const string BlessedName = "Blessed";

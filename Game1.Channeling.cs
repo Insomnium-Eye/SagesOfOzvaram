@@ -73,6 +73,8 @@ namespace SagesOfOzvaram
             HookMovementRule();
             _turnSystem.UnitTurnEnded += CountChannelTurn;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedChannelsAndProjectiles;
+            _turnSystem.UnitTurnStarted += OnUnitTurnStartedTurnHeals;
+            _turnSystem.UnitTurnEnded += OnUnitTurnEndedTurnHeals; // before the duration roll, so the last turn's end heal still lands
             _turnSystem.UnitTurnEnded += TickRollingDurations;
             _turnSystem.UnitTurnStarted += TickRevealZones;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedLightBeams;
@@ -89,6 +91,11 @@ namespace SagesOfOzvaram
         {
             foreach (var effect in unit.StatusEffects.Where(e => e.Rolling != null).ToList())
             {
+                if (effect.SkipNextRollTick)
+                {
+                    effect.SkipNextRollTick = false; // applied mid-turn: this partial turn doesn't count
+                    continue;
+                }
                 var rules = effect.Rolling;
                 effect.TurnsServed++;
                 bool continues;
