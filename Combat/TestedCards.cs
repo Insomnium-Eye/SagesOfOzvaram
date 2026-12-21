@@ -44,6 +44,9 @@ namespace SagesOfOzvaram.Combat
             "Radiant Bolt",
             "Blessing of Light",
             "Hallowed Ward",
+            "Tez's Vigil",
+            "Dawnfire Smite",
+            "Mercy Reach",
             "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
             "Track",
             "Vital Shot",
