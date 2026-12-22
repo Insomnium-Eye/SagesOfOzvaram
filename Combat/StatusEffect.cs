@@ -234,6 +234,40 @@ namespace SagesOfOzvaram.Combat
         /// </summary>
         public bool SkipNextRollTick;
 
+        // ------------------------------------------------------------ Toggle / heal aura
+
+        /// <summary>Non-null = a toggle the unit can switch off for free from its normal turn menu (an option with this label - see Combat.TurnMenuBuilder). Unlike EndEffectLabel it doesn't restrict the turn. E.g. Halo of Tez: "End Halo of Tez".</summary>
+        public string ToggleOffLabel;
+
+        /// <summary>MP the unit pays at the start of each of its own turns to keep this going; if it can't, the effect ends. E.g. Halo of Tez: 1.</summary>
+        public int UpkeepMP;
+
+        /// <summary>&gt;0 = heal aura: at the start of each of the bearer's turns (after upkeep) every ally within this many tiles, the bearer included, heals HealAuraAmount (Game1.HealAura.cs).</summary>
+        public int HealAuraRadius;
+        public int HealAuraAmount;
+        public DamageType? HealAuraType;
+
+        /// <summary>Units this heal aura has already healed during the bearer's current turn cycle (reset at the start of each of the bearer's turns) - so one that passes by, or is passed by, is healed once per turn, not once per tile.</summary>
+        public HashSet<BaseUnit> AuraTouchedThisTurn = new HashSet<BaseUnit>();
+
+        // ------------------------------------------------------------ Guarded
+
+        /// <summary>Guardian Step's buff: all damage the unit takes is reduced by 10% (after DEF/RES; true damage too).</summary>
+        public const string GuardedName = "Guarded";
+        public const float GuardedReductionPercent = 0.10f;
+
+        public static StatusEffect CreateGuarded(BaseUnit source, int durationTurns) => new StatusEffect
+        {
+            Name = GuardedName,
+            Type = StatusEffectType.Buff,
+            TurnsRemaining = durationTurns,
+            DamageTakenReductionPercent = GuardedReductionPercent,
+            Source = source,
+        };
+
+        /// <summary>&gt;0 = every point of damage this unit takes (normal hits after DEF/RES, and true damage such as bleed/burn ticks) is reduced by this fraction. Strongest active one wins. E.g. Guarded: 0.10.</summary>
+        public float DamageTakenReductionPercent;
+
         // ------------------------------------------------------------ Dawn and Dusk
 
         /// <summary>Dawn and Dusk (Cleric, formerly Purify): Light healing at the start AND end of each of the unit's turns. 3 turns certain, then coin flips, up to 6.</summary>

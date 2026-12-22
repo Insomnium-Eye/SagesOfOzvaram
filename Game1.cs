@@ -665,6 +665,7 @@ namespace SagesOfOzvaram
             _console.WeatherCallback = DevWeatherCommand;
             _console.LevelCallback = DevLevelCommand;
             _console.AfflictCallback = DevAfflictCommand;
+            _console.AggroCallback = DevAggroCommand;
             // Every dice roll (see Combat.Dice) shows in the dev console too, not just the terminal.
             Dice.Rolled += line => _console.Log(line);
 
@@ -2740,7 +2741,8 @@ namespace SagesOfOzvaram
         /// reflects whatever just changed (AP spent, a neighboring tile that opened up, ...).
         /// </summary>
         private List<TurnMenuOption> GetTurnMenuOptions() =>
-            TurnMenuBuilder.Build(_playerUnit, GameMode.Combat, _hexGrid, _map, _units, _droppedItems, IsStandingOnGrass(_playerUnit));
+            TurnMenuBuilder.Build(_playerUnit, GameMode.Combat, _hexGrid, _map, _units, _droppedItems, IsStandingOnGrass(_playerUnit),
+                aggroLocked: PlayerForcedTargets.Count > 0);
 
         /// <summary>
         /// Handle input on the player unit's turn menu: W/S or mouse-hover to highlight an
@@ -2806,13 +2808,17 @@ namespace SagesOfOzvaram
                 // selecting it then spends the AP and applies the Guard stance on top of ending
                 // the turn. Mirrors that same condition here rather than just reading CurrentAP
                 // again, so the actual behavior can never drift from what the label promised.
-                if (!_playerUnit.IsKnockedDown && _playerUnit.CurrentAP >= _playerUnit.GuardAPCost)
+                if (options[_turnMenuIndex].Label == "Guard") // not offered while aggro-locked (TurnMenuBuilder)
                 {
                     _playerUnit.SpendAP(_playerUnit.GuardAPCost, breaksInvisibility: false);
                     _playerUnit.ApplyGuard();
                 }
 
                 _turnSystem.NextUnit();
+            }
+            else if (optionId.StartsWith("ToggleOff:"))
+            {
+                EndToggleEffect(_playerUnit, optionId.Substring("ToggleOff:".Length), manual: true);
             }
             else if (optionId == "ViewMap")
             {
@@ -3395,6 +3401,26 @@ namespace SagesOfOzvaram
                 GetPassageBlockingTiles(_playerUnit), GetDestinationBlockingTiles(_playerUnit));
             _reachableTiles.Remove(start);
 
+            // Aggro lock: only tiles that end closer to the forced target, and only ones the
+            // unit can actually afford right now (so the move can't stop short somewhere else).
+            var forced = PlayerForcedTargets;
+            if (forced.Count > 0)
+            {
+                int tilesPerAP = _playerUnit.TilesPerAP;
+                foreach (var hex in _reachableTiles.Keys.ToList())
+                {
+                    var (tiles, water) = _reachableTiles[hex];
+                    int apCost = (int)Math.Ceiling(tiles / (float)tilesPerAP) + water;
+                    if (apCost > _playerUnit.CurrentAP || !IsMoveTowardForced(_playerUnit, hex, forced))
+                        _reachableTiles.Remove(hex);
+                }
+                if (_reachableTiles.Count == 0)
+                {
+                    ShowFixatedRefusal("and can't get any closer to it right now.");
+                    return;
+                }
+            }
+
             var mouseState = Mouse.GetState();
             var viewportSize = new Vector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
             var cursorHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
@@ -3466,6 +3492,14 @@ namespace SagesOfOzvaram
         /// </summary>
         private void TryMoveTowards((int col, int row) destination)
         {
+            // Aggro lock: only the highlighted tiles (closer to the target, affordable) - see OpenMovementMode.
+            var forced = PlayerForcedTargets;
+            if (forced.Count > 0 && !_reachableTiles.ContainsKey(destination))
+            {
+                ShowFixatedRefusal("it can only move toward it (pick a highlighted tile).");
+                return;
+            }
+
             MoveUnitTowards(_playerUnit, destination);
 
             _movementModeActive = false;
@@ -3742,6 +3776,10 @@ namespace SagesOfOzvaram
                 }
             }
 
+            // Aggro lock: a fixated summon/beast only attacks or approaches its forced target.
+            if (TryRunForcedAggroTurn(summon))
+                return;
+
             int maxAggro = potentialEnemies.Max(e => summon.GetAggro(e));
 
             // An owned summon on NeutralAggressionBased, OR an ownerless Wild creature that
@@ -3751,7 +3789,7 @@ namespace SagesOfOzvaram
             // Hostile Wild creature skips this entirely, same as HostileTowardsEnemies always does.
             bool actsNeutral = summon.Behavior == SummonBehavior.NeutralAggressionBased
                 || (summon.Owner == null && summon.Disposition != Disposition.Hostile);
-            if (actsNeutral && maxAggro < AggroForcedTargetThreshold)
+            if (actsNeutral) // a forced target (10+ aggro, visible) was already handled above
             {
                 if (summon.Owner == null && summon.Factions.Contains(Faction.Wild))
                     WanderUnit(summon);
@@ -3938,6 +3976,10 @@ namespace SagesOfOzvaram
         /// </summary>
         private void RunHeroAI(BaseUnit aiUnit)
         {
+            // Aggro lock beats everything else: attack the forced target, or move toward it.
+            if (TryRunForcedAggroTurn(aiUnit))
+                return;
+
             if (TryAiSummon(aiUnit))
                 return;
 
@@ -4085,6 +4127,14 @@ namespace SagesOfOzvaram
 
             if (!move.RequiresTarget)
             {
+                var forcedNoTarget = PlayerForcedTargets;
+                if (forcedNoTarget.Count > 0 && !NoTargetAttackHitsForced(move, forcedNoTarget))
+                {
+                    ShowFixatedRefusal($"{move.Name} wouldn't reach it.");
+                    _pendingMove = null;
+                    _pendingSourceWeapon = null;
+                    return;
+                }
                 // No target to pick - fires immediately, whether or not anything is in range.
                 ExecutePendingAttack(null);
                 return;
@@ -4112,6 +4162,8 @@ namespace SagesOfOzvaram
         /// <summary>Every living Tree within `move`'s effective Range of the player's current position - the Tree-flavored mirror of GetValidAttackTargets, see _treeTargetCandidates.</summary>
         private List<Tree> GetValidTreeAttackTargets(Move move, Weapon sourceWeapon)
         {
+            if (PlayerForcedTargets.Count > 0)
+                return new List<Tree>(); // aggro lock: only the forced target
             var attackerHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, sourceWeapon);
             return _trees.Where(t => t.IsActive
@@ -4143,12 +4195,16 @@ namespace SagesOfOzvaram
         {
             if (_playerUnit == null)
                 return false;
+            return IsHiddenFromTeam(unit, GetTeamRoot(_playerUnit));
+        }
 
+        /// <summary>IsHiddenByInvisibility for any viewing team (e.g. the aggro lock asks whether an aggressor's team can see its target).</summary>
+        private bool IsHiddenFromTeam(BaseUnit unit, BaseUnit viewerTeam)
+        {
             var invisibility = unit.StatusEffects.FirstOrDefault(e => e.InvisibilityRevealRange > 0);
             if (invisibility == null)
                 return false;
 
-            var viewerTeam = GetTeamRoot(_playerUnit);
             if (GetTeamRoot(unit) == viewerTeam)
                 return false;
 
@@ -4941,6 +4997,83 @@ namespace SagesOfOzvaram
         /// Combat.Afflictions.Apply. Rank (Weak..Severe, default Weak) only matters for Bleeding,
         /// Burning and Frostbite; Turns defaults to 3. No source unit, so no aggro is credited.
         /// </summary>
+        /// <summary>
+        /// Dev console "aggro": no args = list every unit (UnitID = position in _units, same as
+        /// afflict/level) and every non-zero aggro value; "aggro From Toward Amount" sets From's
+        /// aggro toward Toward to Amount (0-20, the Aggro System's cap). Either ID may be "All"
+        /// (a unit is never set toward itself). Goes through AddAggro, so the usual floating
+        /// aggro indicator shows the change.
+        /// </summary>
+        private List<string> DevAggroCommand(string[] args)
+        {
+            var output = new List<string>();
+            if (_gameState != GameState.Playing || _units.Count == 0)
+            {
+                output.Add("No match running.");
+                return output;
+            }
+
+            const string usage = "Usage: aggro <FromUnitID/All> <TowardUnitID/All> <0-20> - e.g. 'aggro 3 1 15' (unit 3 gets 15 aggression toward unit 1). Type 'aggro' to list UnitIDs.";
+            if (args.Length == 0)
+            {
+                output.Add("UnitID  Unit  -> aggression toward others");
+                for (int i = 0; i < _units.Count; i++)
+                {
+                    var unit = _units[i];
+                    var held = _units.Where(o => o != unit && unit.GetAggro(o) > 0)
+                        .Select(o => $"{o.Name} [{_units.IndexOf(o) + 1}]: {unit.GetAggro(o)}").ToList();
+                    output.Add($"{i + 1,6}  {unit.Name}{(unit.IsAlive ? "" : " (dead)")} -> {(held.Count > 0 ? string.Join(", ", held) : "none")}");
+                }
+                output.Add(usage);
+                return output;
+            }
+
+            if (args.Length != 3)
+            {
+                output.Add(usage);
+                return output;
+            }
+
+            List<BaseUnit> ParseUnits(string arg)
+            {
+                if (arg.Equals("all", StringComparison.OrdinalIgnoreCase))
+                    return _units.Where(u => u.IsAlive).ToList();
+                if (int.TryParse(arg, out int id) && id >= 1 && id <= _units.Count)
+                    return new List<BaseUnit> { _units[id - 1] };
+                return null;
+            }
+
+            var from = ParseUnits(args[0]);
+            var toward = ParseUnits(args[1]);
+            if (from == null || toward == null)
+            {
+                output.Add($"Unknown UnitID '{(from == null ? args[0] : args[1])}'. Valid: 1-{_units.Count} or All. Type 'aggro' to list them.");
+                return output;
+            }
+            if (!int.TryParse(args[2], out int amount) || amount < 0 || amount > 20)
+            {
+                output.Add($"Aggression must be a number from 0 to 20 (20 is the most a unit can hold). {usage}");
+                return output;
+            }
+
+            foreach (var a in from)
+            {
+                foreach (var b in toward)
+                {
+                    if (a == b)
+                        continue;
+                    int before = a.GetAggro(b);
+                    a.AddAggro(b, amount - before);
+                    string line = $"{a.Name}'s aggression toward {b.Name}: {before} -> {a.GetAggro(b)}";
+                    output.Add(line);
+                    GameLogger.Log($"[console] {line}");
+                }
+            }
+            if (output.Count == 0)
+                output.Add("Nothing to set - a unit can't have aggression toward itself.");
+            return output;
+        }
+
         private List<string> DevAfflictCommand(string[] args)
         {
             var output = new List<string>();
@@ -5359,9 +5492,14 @@ namespace SagesOfOzvaram
             var attackerHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, sourceWeapon);
             var playerTeam = GetTeamRoot(_playerUnit);
-            return _units.Where(u => GetTeamRoot(u) != playerTeam && u.IsAlive
+            var targets = _units.Where(u => GetTeamRoot(u) != playerTeam && u.IsAlive
                     && _hexGrid.GetDistance(attackerHex.col, attackerHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
                 .ToList();
+            // Aggro lock: a fixated unit can only target the unit(s) it's fixated on.
+            var forced = PlayerForcedTargets;
+            if (forced.Count > 0)
+                targets = targets.Where(forced.Contains).ToList();
+            return targets;
         }
 
         /// <summary>
@@ -5389,7 +5527,7 @@ namespace SagesOfOzvaram
             if (move.TargetsAllies)
                 return false;
 
-            return move.BaseDamage > 0 || move.DamagePerTargetMP > 0f || (move.Range > 0 && move.InflictsStatusEffect != null);
+            return move.BaseDamage > 0 || move.DamagePerTargetMP > 0f || move.DamageByTargetAggro != null || (move.Range > 0 && move.InflictsStatusEffect != null);
         }
 
         /// <summary>
@@ -5465,6 +5603,18 @@ namespace SagesOfOzvaram
 
             _pendingMove = move;
             _pendingSourceWeapon = effectiveWeapon;
+            if (!move.RequiresTarget)
+            {
+                var forcedNoTarget = PlayerForcedTargets;
+                if (forcedNoTarget.Count > 0 && !NoTargetAttackHitsForced(move, forcedNoTarget))
+                {
+                    ShowFixatedRefusal($"{move.Name} wouldn't reach it.");
+                    _pendingMove = null;
+                    _pendingSourceWeapon = null;
+                    return;
+                }
+            }
+
             _pendingSpellCard = card;
             _cardMenuActive = false;
 
@@ -5589,6 +5739,14 @@ namespace SagesOfOzvaram
                     && _hexGrid.GetNeighbors(_hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row)
                         .Any(n => Pathfinder.IsPassable(_hexGrid, _map, n.col, n.row, occupied)))
                 .ToList();
+
+            // Aggro lock: leap only onto the forced target, or to a tile closer to it.
+            var forcedLeap = PlayerForcedTargets;
+            if (forcedLeap.Count > 0)
+            {
+                _leapValidTargets = _leapValidTargets.Where(forcedLeap.Contains).ToList();
+                _leapValidTiles = _leapValidTiles.Where(t => IsMoveTowardForced(_playerUnit, t, forcedLeap)).ToHashSet();
+            }
 
             if (_leapValidTiles.Count == 0 && _leapValidTargets.Count == 0)
             {
@@ -7312,10 +7470,19 @@ namespace SagesOfOzvaram
                 return;
             }
 
+            // Aggro lock: a fixated unit may only cast cards that attack a unit (and then only its target).
+            if (PlayerForcedTargets.Count > 0 && !(card is SpellCard lockedSpell && CardIsUnitAttack(lockedSpell)))
+            {
+                ShowFixatedRefusal("it can only attack it or move toward it.");
+                return;
+            }
+
             if (card is SpellCard spellCard)
             {
                 if (spellCard.Effect.IsBlink)
                     CastBlinkSpell(spellCard);
+                else if (spellCard.Effect.IsHealAura)
+                    CastHealAura(spellCard);
                 else if (spellCard.Effect.IsAllyShield)
                     CastAllyShield(spellCard);
                 else if (spellCard.Effect.IsBeastBond)
@@ -7371,7 +7538,7 @@ namespace SagesOfOzvaram
         /// </summary>
         private void ResolveInstantCast(SpellCard card)
         {
-            var allies = card.Effect.HitsAllAdjacent ? GetAdjacentAllies(_playerUnit) : new List<BaseUnit>();
+            var allies = card.Effect.HitsAllAdjacent ? GetAlliesInRange(_playerUnit, Math.Max(1, card.Effect.Range)) : new List<BaseUnit>();
             var result = SpellCaster.Cast(card, _playerUnit, allies);
 
             ShowCombatMessage(result.Message);
@@ -7401,14 +7568,18 @@ namespace SagesOfOzvaram
             _turnMenuActive = true;
         }
 
-        /// <summary>Every living unit on `unit`'s own team (see GetTeamRoot), adjacent to it, excluding itself - same adjacency AttackResolver.GetAdjacentTargets uses for an enemy-facing HitsAllAdjacent move, just filtered to allies instead.</summary>
-        private List<BaseUnit> GetAdjacentAllies(BaseUnit unit)
+        /// <summary>Every living unit on `unit`'s own team (see GetTeamRoot) within `range` tiles of it, excluding itself - range 1 = adjacent (Rally Cry), 3 for Consecration.</summary>
+        private List<BaseUnit> GetAlliesInRange(BaseUnit unit, int range)
         {
             var hex = _hexGrid.WorldToHex(unit.Position);
-            var adjacentHexes = _hexGrid.GetNeighbors(hex.col, hex.row).ToHashSet();
             var team = GetTeamRoot(unit);
-            return _units.Where(u => u != unit && u.IsAlive && GetTeamRoot(u) == team
-                    && adjacentHexes.Contains(_hexGrid.WorldToHex(u.Position)))
+            return _units.Where(u => u != unit && u.IsAlive && GetTeamRoot(u) == team)
+                .Where(u =>
+                {
+                    var h = _hexGrid.WorldToHex(u.Position);
+                    int d = _hexGrid.GetDistance(hex.col, hex.row, h.col, h.row);
+                    return d >= 1 && d <= range;
+                })
                 .ToList();
         }
 
@@ -7772,13 +7943,15 @@ namespace SagesOfOzvaram
                     continue;
 
                 var calc = o.DamageCalc;
-                var terms = new List<string> { $"{calc.FlatBase:0.#} base" };
+                var terms = new List<string> { calc.UsesTargetAggro ? $"{calc.FlatBase:0.#} base (aggro {calc.TargetAggro})" : $"{calc.FlatBase:0.#} base" };
                 if (calc.WeaponDamageBonus != 0f)
                     terms.Add($"{calc.WeaponDamageBonus:0.#} ({calc.WeaponDamagePercent:P0} weapon)");
                 if (calc.StrBonus != 0f)
                     terms.Add($"{calc.StrBonus:0.#} (STR {calc.AttackerEffectiveStrength}/{calc.StrengthDivisor:0.#})");
                 if (calc.IntBonus != 0f)
-                    terms.Add($"{calc.IntBonus:0.#} (INT {calc.AttackerEffectiveIntelligence}/{calc.IntelligenceDivisor:0.#})");
+                    terms.Add(calc.AggroIntPercent > 0f
+                        ? $"{calc.IntBonus:0.#} (INT {calc.AttackerEffectiveIntelligence}: +{calc.AggroIntPercent:P0})"
+                        : $"{calc.IntBonus:0.#} (INT {calc.AttackerEffectiveIntelligence}/{calc.IntelligenceDivisor:0.#})");
                 if (calc.SpecialistIntBonus != 0f)
                     terms.Add($"{calc.SpecialistIntBonus:0.#} (specialist INT/{calc.SpecialistIntelligenceDivisor:0.#})");
                 if (calc.DamagePerTargetMP > 0f)
@@ -7800,6 +7973,8 @@ namespace SagesOfOzvaram
                 line += $" -> {(mit.IsPhysical ? "DEF" : "RES")} {mit.MitigationPercent:0.#}% mitigation";
                 if (mit.MarkedBonusPercent > 0f)
                     line += $" -> +{mit.MarkedBonusPercent:P0} Marked";
+                if (mit.GuardedReductionPercent > 0f)
+                    line += $" -> -{mit.GuardedReductionPercent:P0} Guarded";
                 line += $" -> {mit.FinalDamage} final damage";
                 lines.Add(line);
 
@@ -7814,6 +7989,8 @@ namespace SagesOfOzvaram
                     bonusLine += $" -> {(bonusMit.IsPhysical ? "DEF" : "RES")} {bonusMit.MitigationPercent:0.#}% mitigation";
                     if (bonusMit.MarkedBonusPercent > 0f)
                         bonusLine += $" -> +{bonusMit.MarkedBonusPercent:P0} Marked";
+                    if (bonusMit.GuardedReductionPercent > 0f)
+                        bonusLine += $" -> -{bonusMit.GuardedReductionPercent:P0} Guarded";
                     bonusLine += $" -> {bonusMit.FinalDamage} final damage";
                     lines.Add(bonusLine);
                 }
@@ -7837,6 +8014,8 @@ namespace SagesOfOzvaram
                     secLine += $" -> {(secMit.IsPhysical ? "DEF" : "RES")} {secMit.MitigationPercent:0.#}% mitigation";
                     if (secMit.MarkedBonusPercent > 0f)
                         secLine += $" -> +{secMit.MarkedBonusPercent:P0} Marked";
+                    if (secMit.GuardedReductionPercent > 0f)
+                        secLine += $" -> -{secMit.GuardedReductionPercent:P0} Guarded";
                     secLine += $" -> {secMit.FinalDamage} final damage";
                     lines.Add(secLine);
                 }
@@ -7950,6 +8129,17 @@ namespace SagesOfOzvaram
                     return; // aiming at your own tile doesn't define a direction
 
                 var direction = _hexGrid.GetDirectionTo(attackerHex.col, attackerHex.row, clickedHex.col, clickedHex.row);
+                var forced = PlayerForcedTargets;
+                if (forced.Count > 0)
+                {
+                    var cone = _hexGrid.GetHexesInCone(attackerHex.col, attackerHex.row, direction,
+                        _pendingMove.GetEffectiveRange(_playerUnit, _pendingSourceWeapon)).ToHashSet();
+                    if (!forced.Any(t => cone.Contains(_hexGrid.WorldToHex(t.Position))))
+                    {
+                        ShowFixatedRefusal("aim the cone at it.");
+                        return;
+                    }
+                }
                 ExecutePendingAttack(null, direction);
             }
         }
@@ -8440,6 +8630,7 @@ namespace SagesOfOzvaram
             DrawEnchantTargetHighlights(viewportSize, mouseState);
             DrawCleanseTargetHighlights(viewportSize, mouseState);
             DrawLightBeams(gameTime);
+            DrawHealAuras(gameTime);
             DrawRevealZonesAndPreview(viewportSize, mouseState);
             DrawChannelsAndProjectiles(viewportSize, mouseState);
 
@@ -9662,6 +9853,9 @@ namespace SagesOfOzvaram
                     parts.Add($"{(modifier >= 0f ? "+" : "-")}{Math.Abs(modifier) * 100f:0}% {damageType} dmg taken");
             if (effect.ZeroesEvasion) parts.Add($"-{unit.Evasion} EVA");
             if (effect.HealPercentMaxHPPerTurn > 0f) parts.Add($"heals {effect.HealPercentMaxHPPerTurn * 100f:0}% max HP/turn");
+            if (effect.DamageTakenReductionPercent > 0f) parts.Add($"-{effect.DamageTakenReductionPercent * 100f:0}% damage taken");
+            if (effect.HealAuraRadius > 0) parts.Add($"heals allies within {effect.HealAuraRadius} tiles {effect.HealAuraAmount} HP each turn");
+            if (effect.UpkeepMP > 0) parts.Add($"{effect.UpkeepMP} MP/turn");
             if (effect.TurnStartEndHeal > 0) parts.Add($"+{effect.TurnStartEndHeal}{(effect.TurnStartEndHealType.HasValue ? " " + effect.TurnStartEndHealType.Value : "")} HP at turn start and end");
             if (effect.DamagePercentMaxHPPerTick > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerTick * 100f:0}% HP/turn");
             if (effect.DamagePercentMaxHPPerAction > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerAction * 100f:0}% HP/action");
@@ -10308,6 +10502,10 @@ namespace SagesOfOzvaram
         /// </summary>
         private string GetSpellHeadlineNumber(Move move, BaseUnit caster)
         {
+            if (move.IsHealAura)
+                return $"+{move.GetHealAuraAmount(caster)}";
+            if (move.DamageByTargetAggro != null)
+                return $"{move.DamageByTargetAggro.Min()}-{move.DamageByTargetAggro.Max()}";
             int damage = move.GetDamage(caster);
             if (damage > 0)
                 return damage.ToString();
@@ -10323,6 +10521,10 @@ namespace SagesOfOzvaram
         /// <summary>Tooltip text matching whichever field GetSpellHeadlineNumber pulled its number from - null if the card shows no number there (nothing to hover).</summary>
         private string GetSpellHeadlineTooltip(Move move)
         {
+            if (move.IsHealAura)
+                return $"Heal: HP restored to you and every ally within {move.HealAuraRadius} tiles at the start of each of your turns while active.";
+            if (move.DamageByTargetAggro != null)
+                return "Damage: depends on the target's aggression toward you - the angrier it is, the harder this hits.";
             if (move.GetDamage(_playerUnit) > 0)
                 return "Damage: damage this spell deals, computed from the caster's stats.";
             if (move.HealFlat > 0)

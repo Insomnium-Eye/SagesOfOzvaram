@@ -467,40 +467,48 @@ namespace SagesOfOzvaram.Combat
 
         public static readonly SpellCard Consecration = new SpellCard(
             "Consecration",
-            "Sanctify nearby allies: all adjacent allies gain +5 DEF and +5 RES for 2 turns.",
+            "Sanctify yourself and every ally within 3 tiles: all gain +5 DEF and +5 RES for 2 turns.",
             HeroClass.Cleric,
             new Move("Consecration", "The ground itself is blessed by the faithful.",
-                apCost: 1, mpCost: 4, range: 1, baseAccuracy: 1f, baseDamage: 0,
+                apCost: 1, mpCost: 4, range: 3, baseAccuracy: 1f, baseDamage: 0,
                 hitsAllAdjacent: true, targetsAllies: true,
-                inflictsStatusEffect: "Consecrated", statusDurationTurns: 2),
+                inflictsStatusEffect: "Consecrated", statusDurationTurns: 2,
+                defenseBuff: 5, resistanceBuff: 5)
+            { IncludesCaster = true },
             "imgs/Cards/Spells/Consecration_CardArt");
 
         public static readonly SpellCard GuardianStep = new SpellCard(
             "Guardian Step",
-            "The cleric steps into a protective stance and moves to guard a nearby ally, reducing incoming harm to them for 1 turn.",
+            "Guard yourself or an ally within 2 tiles: they take 10% less damage from every source until their next turn.",
             HeroClass.Cleric,
             new Move("Guardian Step", "Stand where the blow was meant to fall.",
                 apCost: 1, mpCost: 3, range: 2, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true, inflictsStatusEffect: "Guarded", statusDurationTurns: 1),
+                targetsAllies: true, statusDurationTurns: 1)
+            { TargetedBuff = caster => StatusEffect.CreateGuarded(caster, 1) },
             "imgs/Cards/Spells/GuardianStep_CardArt");
 
         public static readonly SpellCard DivineRebuke = new SpellCard(
             "Divine Rebuke",
-            "A harsh flash of light punishes an enemy for their sins: deal 8 + INT/4 LIGHT damage and 25% chance to Stun.",
+            "Judge a target by its hostility: deal LIGHT damage based on its aggression toward you, +1% per point of INT. Barely a sting under 5 aggression; devastating at 20, the most a unit can hold.",
             HeroClass.Cleric,
             new Move("Divine Rebuke", "The heavens answer with stern, burning judgment.",
-                apCost: 1, mpCost: 4, range: 3, baseAccuracy: 0.80f, baseDamage: 8,
-                intelligenceDivisor: 4f, damageType: DamageType.Magical,
-                inflictsStatusEffect: "Stunned", statusEffectChance: 0.25f),
+                apCost: 1, mpCost: 4, range: 3, baseAccuracy: 0.80f, baseDamage: 0,
+                damageType: DamageType.Light)
+            {
+                // Base damage by the target's aggro toward the caster (index = aggro; 20 is the aggro cap).
+                //                     0-4 (next to none) | 5-9 (low)     | 10-14 (moderate) | 15-19 (high)       | 20 (a lot)
+                DamageByTargetAggro = new[] { 1, 1, 1, 1, 1,   3, 3, 4, 4, 5,   7, 8, 9, 10, 11,   13, 14, 15, 16, 17,   25 },
+                AggroDamagePercentPerInt = 0.01f, // +1% per INT: +12% for a starting Cleric
+            },
             "imgs/Cards/Spells/DivineRebuke_CardArt");
 
         public static readonly SpellCard HaloOfTez = new SpellCard(
             "Halo of Tez",
-            "A ring of divine light surrounds the target, granting +10 Accuracy and +2 RES for 3 turns.",
+            "Toggle: a ring of divine light surrounds you. At the start of each of your turns it heals you and every ally within 5 tiles for 1 + INT/10 (LIGHT healing), costing 1 MP a turn. Lasts until you end it, run out of MP, or it's dispelled.",
             HeroClass.Cleric,
             new Move("Halo of Tez", "A circle of radiant calm.",
-                apCost: 1, mpCost: 4, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true, inflictsStatusEffect: "Haloed", statusDurationTurns: 3),
+                apCost: 1, mpCost: 4, range: 0, baseAccuracy: 1f, baseDamage: 0)
+            { HealAuraRadius = 5, HealAuraBase = 1, HealAuraIntDivisor = 10f, HealAuraUpkeepMP = 1, HealType = DamageType.Light },
             "imgs/Cards/Spells/HaloOfTez_CardArt");
 
         public static readonly SpellCard SanctifiedStrike = new SpellCard(

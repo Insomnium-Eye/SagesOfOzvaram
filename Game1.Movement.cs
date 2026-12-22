@@ -35,6 +35,9 @@ namespace SagesOfOzvaram
                     return true;
             }
 
+            // Heal auras (Halo of Tez) linger around their bearer as it moves, and reach allies who move into them.
+            ApplyHealAurasOnEnter(unit, tile);
+
             var trap = _placedTraps.FirstOrDefault(t => _hexGrid.GetDistance(t.Tile.col, t.Tile.row, tile.col, tile.row) <= t.Range);
             if (trap != null)
             {

@@ -24,7 +24,8 @@ namespace SagesOfOzvaram.Combat
     /// </summary>
     public static class TurnMenuBuilder
     {
-        public static List<TurnMenuOption> Build(BaseUnit unit, GameMode mode, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, IEnumerable<DroppedItem> droppedItems, bool isStandingOnGrass = false)
+        public static List<TurnMenuOption> Build(BaseUnit unit, GameMode mode, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, IEnumerable<DroppedItem> droppedItems, bool isStandingOnGrass = false,
+            bool aggroLocked = false)
         {
             var options = new List<TurnMenuOption>();
 
@@ -84,14 +85,16 @@ namespace SagesOfOzvaram.Combat
             // own ability) is only ever actually grantable while true - see AbilityCatalog.ConsumeGrass.
             bool hasAffordableAbility = AbilityCatalog.GetAbilitiesFor(unit, isStandingOnGrass)
                 .Any(ability => unit.GetEffectiveAPCost(ability, null) <= unit.CurrentAP && ability.MPCost <= unit.CurrentMP);
-            if (hasAffordableAbility)
+            // Aggro lock (Game1.AggroLock.cs): a fixated unit may only attack its target or move
+            // toward it - no Abilities, Items, Pick Up or Guard (plain End only).
+            if (hasAffordableAbility && !aggroLocked)
                 options.Add(new TurnMenuOption { Id = "Abilities", Label = unit.IsSilenced ? "Abilities (Silenced)" : "Abilities" });
 
             // Items: shown once the unit actually has something to manage - a weapon in
             // Inventory, a consumable (e.g. a potion from Conjure Potions), or (once it exists)
             // a piece of Equipment. See Game1.OpenItemsMenu for where these get combined into
             // one list.
-            if (unit.Inventory.Count > 0 || unit.Consumables.Count > 0)
+            if ((unit.Inventory.Count > 0 || unit.Consumables.Count > 0) && !aggroLocked)
                 options.Add(new TurnMenuOption { Id = "Items", Label = "Items" });
 
             // Actions: our first one is "Pick Up" - shown once a dropped item (e.g. Meat from a
@@ -105,7 +108,11 @@ namespace SagesOfOzvaram.Combat
             bool canPickUp = unit.CanPickUpItems && unit.CurrentAP >= BaseUnit.PickUpAPCost && droppedItems.Any(d =>
                 grid.GetDistance(unitHex.col, unitHex.row, grid.WorldToHex(d.Position).col, grid.WorldToHex(d.Position).row) <= 1
                 && d.Item is ConsumableItem consumable && unit.CanCarryConsumable(consumable));
-            if (canPickUp)
+            // Toggles (e.g. Halo of Tez): a free "End <name>" option for each one active.
+            foreach (var toggle in unit.StatusEffects.Where(e => e.ToggleOffLabel != null))
+                options.Add(new TurnMenuOption { Id = "ToggleOff:" + toggle.Name, Label = toggle.ToggleOffLabel });
+
+            if (canPickUp && !aggroLocked)
                 options.Add(new TurnMenuOption { Id = "PickUp", Label = "Pick Up" });
 
             // End always displays as Guard once it's affordable - same action either way
@@ -114,7 +121,7 @@ namespace SagesOfOzvaram.Combat
             // sense while flat on the ground, so this always shows (and - see
             // Game1.ConfirmTurnMenuSelection's matching check - actually behaves as) plain "End"
             // for a Knocked Down unit instead.
-            bool canGuard = !unit.IsKnockedDown && unit.CurrentAP >= unit.GuardAPCost;
+            bool canGuard = !unit.IsKnockedDown && unit.CurrentAP >= unit.GuardAPCost && !aggroLocked;
             options.Add(new TurnMenuOption { Id = "End", Label = canGuard ? "Guard" : "End" });
 
             // Move: while Knocked Down this slot is "Stand Up" instead (standing up is itself

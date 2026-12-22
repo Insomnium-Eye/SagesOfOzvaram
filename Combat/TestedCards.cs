@@ -47,6 +47,9 @@ namespace SagesOfOzvaram.Combat
             "Tez's Vigil",
             "Dawnfire Smite",
             "Mercy Reach",
+            "Dawn and Dusk",
+            "Consecration",
+            "Guardian Step",
             "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
             "Track",
             "Vital Shot",

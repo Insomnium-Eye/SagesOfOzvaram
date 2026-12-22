@@ -71,6 +71,8 @@ namespace SagesOfOzvaram
         private void HookChannelingEvents()
         {
             HookMovementRule();
+            _turnSystem.UnitTurnStarted += AnnounceAggroLock;
+            _turnSystem.UnitTurnStarted += OnUnitTurnStartedHealAura;
             _turnSystem.UnitTurnEnded += CountChannelTurn;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedChannelsAndProjectiles;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedTurnHeals;

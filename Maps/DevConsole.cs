@@ -75,6 +75,9 @@ namespace SagesOfOzvaram.Maps
         /// <summary>Wired to Game1.DevAfflictCommand - receives every argument after "afflict" ([] = list units and affliction names, ["2", "burning", "moderate", "4"]) and returns the output lines.</summary>
         public Func<string[], List<string>> AfflictCallback { get; set; }
 
+        /// <summary>Wired to Game1.DevAggroCommand - receives every argument after "aggro" ([] = list units and their aggro, ["3", "1", "15"] = unit 3's aggro toward unit 1 becomes 15) and returns the output lines.</summary>
+        public Func<string[], List<string>> AggroCallback { get; set; }
+
         public DevConsole(Map map, AssetRegistry assetRegistry)
         {
             _map = map;
@@ -148,6 +151,13 @@ namespace SagesOfOzvaram.Maps
                             AddOutput("Error: level command not connected to the console.");
                         else
                             foreach (var line in LevelCallback(parts.Skip(1).ToArray()))
+                                AddOutput(line);
+                        break;
+                    case "aggro":
+                        if (AggroCallback == null)
+                            AddOutput("Error: aggro command not connected to the console.");
+                        else
+                            foreach (var line in AggroCallback(parts.Skip(1).ToArray()))
                                 AddOutput(line);
                         break;
                     case "afflict":
@@ -737,6 +747,8 @@ namespace SagesOfOzvaram.Maps
             AddOutput("weather - show the current weather");
             AddOutput("weather <WeatherID> <Area> [turns] - summon weather, e.g. 'weather 01 all'. WeatherID: 00=Clear, 01=Rain. Area: all (entire map; ranges later). Rain lasts 1d10 turns unless [turns] is given");
             AddOutput("level - list every unit with its UnitID and current Level");
+            AddOutput("aggro - list every unit with its UnitID and all current aggression");
+            AddOutput("aggro <FromUnitID/All> <TowardUnitID/All> <0-20> - set how aggressive one unit is toward another, e.g. 'aggro 3 1 15' (unit 3 now has 15 aggression toward unit 1)");
             AddOutput("afflict - list every unit with its UnitID, and every affliction name");
             AddOutput("afflict <UnitID/All> <Affliction> [Rank] [Turns] - put an affliction on a unit, e.g. 'afflict 2 burning moderate 4'. Rank (Weak..Severe, default Weak) matters for Bleeding/Burning/Frostbite; Turns default 3");
             AddOutput("level <UnitID/All> <Level> - set one unit (UnitID from 'level') or every current unit to that Level, stats included");

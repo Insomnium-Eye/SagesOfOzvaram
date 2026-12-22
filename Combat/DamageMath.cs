@@ -32,6 +32,12 @@ namespace SagesOfOzvaram.Combat
         public float TargetMPBonus;
         public bool NoManaToBurn;
 
+        /// <summary>Divine Rebuke (Move.DamageByTargetAggro): the target's aggro toward the attacker that set FlatBase.</summary>
+        public int TargetAggro;
+        public bool UsesTargetAggro;
+        /// <summary>Divine Rebuke's INT scaling: the % its aggro damage was raised by (INT x Move.AggroDamagePercentPerInt). IntBonus holds the resulting amount.</summary>
+        public float AggroIntPercent;
+
         /// <summary>0 = this move doesn't scale off the equipped weapon's AttackPower at all (e.g. Arrow Rain: 0.5 = +50%, added ON TOP of FlatBase rather than replacing it - see Move.WeaponDamagePercent).</summary>
         public float WeaponDamagePercent;
         public float WeaponDamageBonus;
@@ -63,6 +69,9 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>0 = no Marked-style bonus applied (see StatusEffect.DamageTakenPercentBonus).</summary>
         public float MarkedBonusPercent;
+
+        /// <summary>0 = no damage-taken reduction applied (see StatusEffect.DamageTakenReductionPercent, e.g. Guarded).</summary>
+        public float GuardedReductionPercent;
 
         /// <summary>The target's EffectiveDefense or EffectiveResistance, whichever actually mitigated this hit - see IsPhysical.</summary>
         public float MitigationPercent;

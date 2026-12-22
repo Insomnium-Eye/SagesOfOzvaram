@@ -202,6 +202,45 @@ namespace SagesOfOzvaram.Combat
         public bool PullsToCaster { get; init; }
 
         /// <summary>
+        /// For an ally-area utility spell (HitsAllAdjacent + TargetsAllies): the caster gets the
+        /// effect too, and the spell still works with no ally in range (e.g. Consecration).
+        /// The area is every ally within Range of the caster (Range 1 = adjacent).
+        /// </summary>
+        public bool IncludesCaster { get; init; }
+
+        /// <summary>
+        /// Damage set by the target's aggression toward the attacker (e.g. Divine Rebuke): the
+        /// hit's base damage is this table's entry at that aggro value - one entry per aggro
+        /// value 0-20, 20 being the most aggro a unit can hold. Replaces BaseDamage. Null = not
+        /// aggro-based.
+        /// </summary>
+        public int[] DamageByTargetAggro { get; init; }
+
+        /// <summary>With DamageByTargetAggro: the aggro damage is raised by this fraction per point of the attacker's INT (0.01 = +1% per INT), so INT scales every tier in proportion and the low tiers stay small.</summary>
+        public float AggroDamagePercentPerInt { get; init; }
+
+        /// <summary>
+        /// Heal aura toggle (e.g. Halo of Tez): &gt;0 = casting it puts a lasting aura on the caster
+        /// that, every one of its turns, heals every ally within this many tiles (caster included)
+        /// for HealAuraBase + INT / HealAuraIntDivisor, for HealAuraUpkeepMP MP a turn, until the
+        /// caster turns it off, can't pay, or it's dispelled. See Game1.HealAura.cs.
+        /// </summary>
+        public int HealAuraRadius { get; init; }
+        public int HealAuraBase { get; init; }
+        public float HealAuraIntDivisor { get; init; }
+        public int HealAuraUpkeepMP { get; init; }
+        public bool IsHealAura => HealAuraRadius > 0;
+
+        /// <summary>The aura's per-turn heal for `caster`: HealAuraBase + INT / HealAuraIntDivisor.</summary>
+        public int GetHealAuraAmount(BaseUnit caster) =>
+            HealAuraBase + (HealAuraIntDivisor > 0f && caster != null ? (int)(caster.EffectiveIntelligence / HealAuraIntDivisor) : 0);
+
+        /// <summary>Base damage DamageByTargetAggro gives at `aggro`.</summary>
+        public int GetAggroDamage(int aggro) =>
+            DamageByTargetAggro == null || DamageByTargetAggro.Length == 0 ? 0
+            : DamageByTargetAggro[Math.Clamp(aggro, 0, DamageByTargetAggro.Length - 1)];
+
+        /// <summary>
         /// A next-turn AP grant cast on ANY living unit within Range, the caster included (e.g.
         /// Tez's Vigil) - picked through Game1's ally-targeting mode. A Range 0 AP grant (Second
         /// Wind) stays caster-only and instant, through SpellCaster.CastSelfUtility.
@@ -530,7 +569,9 @@ namespace SagesOfOzvaram.Combat
               AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale,
               HealType = HealType, AggroReduction = AggroReduction, IsCleanse = IsCleanse, TargetedBuff = TargetedBuff,
               RevealRadius = RevealRadius, RevealTurns = RevealTurns, LightBeamTurns = LightBeamTurns,
-              HealIntelligenceDivisor = HealIntelligenceDivisor, PullsToCaster = PullsToCaster };
+              HealIntelligenceDivisor = HealIntelligenceDivisor, PullsToCaster = PullsToCaster, IncludesCaster = IncludesCaster,
+              DamageByTargetAggro = DamageByTargetAggro, AggroDamagePercentPerInt = AggroDamagePercentPerInt,
+              HealAuraRadius = HealAuraRadius, HealAuraBase = HealAuraBase, HealAuraIntDivisor = HealAuraIntDivisor, HealAuraUpkeepMP = HealAuraUpkeepMP };
         }
 
         /// <summary>
@@ -592,6 +633,22 @@ namespace SagesOfOzvaram.Combat
                 breakdown.IntelligenceDivisor = IntelligenceDivisor;
                 breakdown.IntBonus = attacker.EffectiveIntelligence / IntelligenceDivisor;
                 bonus += breakdown.IntBonus;
+            }
+
+            // Divine Rebuke: base damage from the target's aggression toward the attacker.
+            if (DamageByTargetAggro != null)
+            {
+                int aggro = target?.GetAggro(attacker) ?? 0;
+                breakdown.TargetAggro = aggro;
+                breakdown.UsesTargetAggro = target != null;
+                breakdown.FlatBase = GetAggroDamage(aggro);
+                if (AggroDamagePercentPerInt > 0f)
+                {
+                    breakdown.AttackerEffectiveIntelligence = attacker.EffectiveIntelligence;
+                    breakdown.AggroIntPercent = attacker.EffectiveIntelligence * AggroDamagePercentPerInt;
+                    breakdown.IntBonus = breakdown.FlatBase * breakdown.AggroIntPercent;
+                    bonus += breakdown.IntBonus;
+                }
             }
 
             // Mana Burn: scales with the target's current MP - and an empty target takes nothing.

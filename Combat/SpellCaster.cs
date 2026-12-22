@@ -236,7 +236,14 @@ namespace SagesOfOzvaram.Combat
                 return CastResult.Fail($"Not enough AP/MP for {move.Name}.");
 
             List<BaseUnit> targets;
-            if (move.HitsAllAdjacent)
+            if (move.HitsAllAdjacent && move.IncludesCaster)
+            {
+                // e.g. Consecration: the caster plus every ally in range (none needed).
+                targets = new List<BaseUnit> { caster };
+                if (adjacentAllies != null)
+                    targets.AddRange(adjacentAllies.Where(a => a != caster));
+            }
+            else if (move.HitsAllAdjacent)
             {
                 if (adjacentAllies == null || adjacentAllies.Count == 0)
                     return CastResult.Fail($"No one nearby to use {move.Name} on.");
@@ -309,7 +316,12 @@ namespace SagesOfOzvaram.Combat
                 }
             }
 
-            string message = move.HitsAllAdjacent
+            int allyCount = targets.Count(t => t != caster);
+            string message = move.HitsAllAdjacent && move.IncludesCaster
+                ? (allyCount == 0
+                    ? $"{caster.Name} uses {move.Name} on themself - no allies within {move.Range} tiles."
+                    : $"{caster.Name} uses {move.Name} on themself and {allyCount} {(allyCount == 1 ? "ally" : "allies")}: {string.Join(", ", targets.Where(t => t != caster).Select(t => t.Name))}.")
+                : move.HitsAllAdjacent
                 ? $"{caster.Name} uses {move.Name} on {targets.Count} {(targets.Count == 1 ? "ally" : "allies")}."
                 : $"{caster.Name} uses {move.Name} on themself.";
             return CastResult.Ok(message, healedTargets: healedTargets, curedTargets: curedTargets);

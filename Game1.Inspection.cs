@@ -516,6 +516,7 @@ namespace SagesOfOzvaram
                 StatusEffect.WetName => "Soaked by rain or water. Fire hurts less, Electric hurts more, and fire can't take hold.",
                 StatusEffect.MuddyName => "Bogged down in mud: slower and easier to hit.",
                 "Guarding" => "Braced against attacks until its next turn.",
+                StatusEffect.GuardedName => "Watched over by a guardian: takes 10% less damage from every source.",
                 StatusEffect.SilencedName => "Can't cast spells or use abilities (Summon Portal, Consume Grass, Syphon...). Attacks and items still work."
                     + (effect.Rolling != null ? $" Lasts {effect.Rolling.Describe()}; {effect.TurnsServed} served so far." : ""),
                 "Channeling" => "Gathering power for a channeled spell. Stun, Sleep or Silence will break it, wasting the MP.",
@@ -639,6 +640,8 @@ namespace SagesOfOzvaram
                 tip.Modifier($"Fires {move.HitCountMin}-{move.HitCountMax} hits; each rolls its own hit and crit{(move.PerHitDamageVariance > 0f ? $", damage +/-{move.PerHitDamageVariance * 100f:0}%" : "")}", null);
             if (move.MisfireChance > 0f)
                 tip.Modifier($"Each hit: {move.MisfireChance * 100f:0}% chance to misfire onto a random tile within {move.MisfireRadius} of the target (hits whoever is there, allies too)", null);
+            if (move.DamageByTargetAggro != null)
+                tip.Modifier($"Damage set by the target's aggression toward you: {move.GetAggroDamage(0)} under 5, {move.GetAggroDamage(5)}-{move.GetAggroDamage(9)} at 5-9, {move.GetAggroDamage(10)}-{move.GetAggroDamage(14)} at 10-14, {move.GetAggroDamage(15)}-{move.GetAggroDamage(19)} at 15-19, {move.GetAggroDamage(20)} at 20 (the most aggression a unit can hold){(move.AggroDamagePercentPerInt > 0f ? $"; +{move.AggroDamagePercentPerInt * 100f:0.#}% per point of INT" : "")}", null);
             if (move.DamagePerTargetMP > 0f)
                 tip.Modifier($"+{move.DamagePerTargetMP:0.##} damage per point of the target's MP - none if it has no mana", null);
             if (move.TeleportsCaster)

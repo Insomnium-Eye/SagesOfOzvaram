@@ -174,7 +174,7 @@ namespace SagesOfOzvaram.Combat
 
                     if (tickDamage > 0)
                     {
-                        unit.ApplyTrueDamage(tickDamage);
+                        tickDamage = unit.ApplyTrueDamage(tickDamage); // after any damage-taken reduction (Guarded)
                         TimedEffectDamageDealt?.Invoke(unit, effect, tickDamage);
 
                         // Aggro System: an affliction generates aggro toward whoever inflicted it

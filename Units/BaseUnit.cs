@@ -1436,6 +1436,14 @@ namespace SagesOfOzvaram.Units
                 breakdown.MarkedBonusPercent = markedBonus;
             }
 
+            // Guarded (Guardian Step) and similar: a straight % off everything taken, last.
+            float reduction = DamageTakenReduction;
+            if (reduction > 0f)
+            {
+                mitigated *= 1f - reduction;
+                breakdown.GuardedReductionPercent = reduction;
+            }
+
             breakdown.FinalDamage = (int)Math.Round(mitigated);
             ApplyRawDamage(breakdown.FinalDamage);
             ReactToElementalDamage(damageType);
@@ -1466,10 +1474,19 @@ namespace SagesOfOzvaram.Units
         /// <summary>
         /// Apply damage that bypasses Defense/Resistance entirely (e.g. bleed ticks).
         /// </summary>
-        public void ApplyTrueDamage(int damage)
+        public int ApplyTrueDamage(int damage)
         {
+            // True damage skips DEF/RES, but a damage-taken reduction (Guarded) still applies.
+            float reduction = DamageTakenReduction;
+            if (reduction > 0f && damage > 0)
+                damage = (int)Math.Round(damage * (1f - reduction));
             ApplyRawDamage(damage);
+            return damage;
         }
+
+        /// <summary>Strongest active StatusEffect.DamageTakenReductionPercent (0 = none), capped at 100%.</summary>
+        public float DamageTakenReduction =>
+            StatusEffects.Count > 0 ? Math.Min(1f, StatusEffects.Max(e => e.DamageTakenReductionPercent)) : 0f;
 
         private void ApplyRawDamage(int damage)
         {
