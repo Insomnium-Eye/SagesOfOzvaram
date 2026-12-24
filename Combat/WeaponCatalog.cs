@@ -44,17 +44,17 @@ namespace SagesOfOzvaram.Combat
                     new Move("Sword Slash", "Slashes with the blade - a small chance to miss, an even smaller chance to crit for 3x damage, and a small chance to draw blood.",
                         apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.88f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 4f,
                         critChance: 0.06f, critMultiplier: 3f,
-                        inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.15f),
+                        inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.15f) { AttackType = AttackType.Melee },
                     new Move("Sword Pierce", "A forward thrust that advances the attacker a tile - hits a little less hard than Sword Slash but punishes a Guarding target.",
                         apCost: 1, mpCost: 0, range: 2, baseAccuracy: 0.88f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 5f,
                         inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.15f,
-                        bonusDamageVsGuardingMultiplier: 1.5f, attackerAdvanceTiles: 1))
+                        bonusDamageVsGuardingMultiplier: 1.5f, attackerAdvanceTiles: 1) { AttackType = AttackType.Melee })
                 { Type = WeaponType.OneHandedSword, Weight = 3, AttackPower = 9 };
 
                 sword.SpecialistAttacks.Add(new Move("Sword Spin",
                     "Spins the sword in a full circle, striking everything adjacent at once - hits a little less hard per target than a focused Slash, but that's the price of hitting everyone.",
                     apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.85f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 5f,
-                    hitsAllAdjacent: true));
+                    hitsAllAdjacent: true) { AttackType = AttackType.Melee });
 
                 return sword;
             }
@@ -75,7 +75,7 @@ namespace SagesOfOzvaram.Combat
 
                 shield.SpecialistAttacks.Add(new Move("Shield Bash", "A shove with the shield's edge - decent accuracy, low damage, but it reliably staggers the target for a full turn.",
                     apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.9f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 6f,
-                    inflictsStatusEffect: "Stunned", statusEffectChance: 1.0f, statusDurationTurns: 1));
+                    inflictsStatusEffect: "Stunned", statusEffectChance: 1.0f, statusDurationTurns: 1) { AttackType = AttackType.Melee });
 
                 return shield;
             }
@@ -99,7 +99,7 @@ namespace SagesOfOzvaram.Combat
                     new Move("Stab", "A quick, precise thrust - short reach, but reliably finds its mark, and a hit from behind is a guaranteed critical.",
                         apCost: 1, mpCost: 0, range: 1, baseAccuracy: 1.0f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 6f,
                         critChance: 0.05f, critMultiplier: 3f, guaranteedCritOnBackstab: true,
-                        inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.35f))
+                        inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.35f) { AttackType = AttackType.Melee })
                 { Type = WeaponType.Dagger, Weight = 2, AttackPower = 7 };
 
                 // Same dagger, same flat AttackPower as Stab - but a thrown strike doesn't
@@ -108,7 +108,7 @@ namespace SagesOfOzvaram.Combat
                 dagger.SpecialistAttacks.Add(new Move("Throw Dagger",
                     "Hurls the dagger at a target, consuming it - only a dagger specialist can make the throw count. Decent accuracy up close, but harder to land the further out it's thrown.",
                     apCost: 1, mpCost: 0, range: 8, baseAccuracy: 0.8f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 10f,
-                    accuracyFalloffPerTile: 0.08f, consumesWeapon: true, animationType: AttackAnimationType.Shooting));
+                    accuracyFalloffPerTile: 0.08f, consumesWeapon: true, animationType: AttackAnimationType.Shooting) { AttackType = AttackType.Ranged });
 
                 return dagger;
             }
@@ -130,14 +130,14 @@ namespace SagesOfOzvaram.Combat
                     "A stout wooden staff - a clumsy free whack for anyone, or a chilling cone of frost for a Staff specialist.",
                     new Move("Bonk", "A clumsy overhead whack with the staff - low accuracy, low damage, but can rattle the target. No different from swinging any other blunt object - costs no mana.",
                         apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.55f, baseDamage: 2, damageType: DamageType.Blunt, strengthDivisor: 4f,
-                        inflictsStatusEffect: "Stunned", statusEffectChance: 0.20f, statusDurationTurns: 1))
+                        inflictsStatusEffect: "Stunned", statusEffectChance: 0.20f, statusDurationTurns: 1) { AttackType = AttackType.Melee })
                 { Type = WeaponType.Staff, Weight = 3 };
 
                 staff.SpecialistAttacks.Add(new Move("Frost Blast",
                     "A cone of biting frost, low on raw damage but enough to chill anything it touches, slowing them down - only a Staff specialist can channel it.",
                     apCost: 1, mpCost: 10, range: 4, baseAccuracy: 0.75f, baseDamage: 5, intelligenceDivisor: 5f,
                     damageType: DamageType.Magical, hitsCone: true, animationType: AttackAnimationType.Shooting,
-                    inflictsStatusEffect: "Slowed", statusDurationTurns: 2, speedReductionPercent: 0.4f));
+                    inflictsStatusEffect: "Slowed", statusDurationTurns: 2, speedReductionPercent: 0.4f) { AttackType = AttackType.Ranged });
 
                 return staff;
             }
@@ -157,13 +157,13 @@ namespace SagesOfOzvaram.Combat
                 var wand = new Weapon("Willow Wand",
                     "A slender spellcasting wand - a light free tap for anyone, or a bolt of raw arcane energy for a Wand specialist. The Sorcerer's actual spellcasting implement.",
                     new Move("Whack", "A quick rap with the wand's tip - barely stings, but reliably lands. No mana in a tap with a stick.",
-                        apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.95f, baseDamage: 1, damageType: DamageType.Blunt, strengthDivisor: 6f))
+                        apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.95f, baseDamage: 1, damageType: DamageType.Blunt, strengthDivisor: 6f) { AttackType = AttackType.Melee })
                 { Type = WeaponType.Wand, Weight = 2 };
 
                 wand.SpecialistAttacks.Add(new Move("Arcane Missile",
                     "A bolt of raw arcane energy that occasionally surges for extra damage - only a Wand specialist can channel it.",
                     apCost: 1, mpCost: 10, range: 3, baseAccuracy: 0.8f, baseDamage: 14, intelligenceDivisor: 3f,
-                    damageType: DamageType.Magical, critChance: 0.08f, critMultiplier: 3f, animationType: AttackAnimationType.Shooting));
+                    damageType: DamageType.Magical, critChance: 0.08f, critMultiplier: 3f, animationType: AttackAnimationType.Shooting) { AttackType = AttackType.Ranged });
 
                 return wand;
             }
@@ -183,7 +183,7 @@ namespace SagesOfOzvaram.Combat
                 critChance: 0.20f, critMultiplier: 3f,
                 inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.10f,
                 accuracyBands: new List<(int, int, float)> { (1, 1, 0.30f), (2, 4, 0.55f) },
-                requiredAmmoType: AmmoType.Bolt, animationType: AttackAnimationType.Shooting))
+                requiredAmmoType: AmmoType.Bolt, animationType: AttackAnimationType.Shooting) { AttackType = AttackType.Ranged })
         { Type = WeaponType.Crossbow, Weight = 3 };
 
         /// <summary>
@@ -200,9 +200,9 @@ namespace SagesOfOzvaram.Combat
                 apCost: 1, mpCost: 0, range: 6, baseAccuracy: 0.65f, baseDamage: 9, damageType: DamageType.Sharp, strengthDivisor: 5f,
                 inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.10f,
                 accuracyBands: new List<(int, int, float)> { (1, 2, 0.20f), (3, 4, 0.65f), (5, 6, 0.45f) },
-                requiredAmmoType: AmmoType.Arrow, animationType: AttackAnimationType.Shooting),
+                requiredAmmoType: AmmoType.Arrow, animationType: AttackAnimationType.Shooting) { AttackType = AttackType.Ranged },
             new Move("Bow Whack", "A quick smack with the bow's limb at point-blank range - barely hurts, but doesn't require an arrow.",
-                apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.85f, baseDamage: 1, damageType: DamageType.Blunt, strengthDivisor: 6f))
+                apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.85f, baseDamage: 1, damageType: DamageType.Blunt, strengthDivisor: 6f) { AttackType = AttackType.Melee })
         { Type = WeaponType.Bow, SpecialistAccuracyBonus = 0.15f, Weight = 3 };
 
         // No specialization - everyone has basic gun know-how, so damage doesn't scale with
@@ -218,7 +218,7 @@ namespace SagesOfOzvaram.Combat
                 critChance: 0.08f, critMultiplier: 3f, knockbackBase: 1,
                 inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.10f,
                 accuracyBands: new List<(int, int, float)> { (1, 1, 0.35f), (2, 3, 0.75f) },
-                requiredAmmoType: AmmoType.Bullet, animationType: AttackAnimationType.Shooting))
+                requiredAmmoType: AmmoType.Bullet, animationType: AttackAnimationType.Shooting) { AttackType = AttackType.Ranged })
         { Type = WeaponType.Pistol, Weight = 2 };
 
         /// <summary>
@@ -243,7 +243,12 @@ namespace SagesOfOzvaram.Combat
             new Move("Mace Bash", "A heavy strike, middling in every way on its own - a Mace specialist's weapon transforms it into something much more precise and dangerous.",
                 apCost: 1, mpCost: 0, range: 1, baseAccuracy: 0.70f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 4f,
                 critChance: 0.05f, critMultiplier: 2f,
-                inflictsStatusEffect: "Stunned", statusEffectChance: 0.20f, statusDurationTurns: 1))
+                inflictsStatusEffect: "Stunned", statusEffectChance: 0.20f, statusDurationTurns: 1)
+                // Still Melee even at a Mace specialist's own effective range of 2 (the head
+                // "detaches on a chain," SpecialistRangeBonus = 1 below) - on request ("Melee
+                // hits aren't necessarily 1 or less in range... the Cleric himself wields a mace
+                // that has a range of 2"), AttackType is explicit, never inferred from Range.
+                { AttackType = AttackType.Melee })
         {
             Type = WeaponType.Mace, Weight = 3, AttackPower = 3,
             SpecialistAccuracyBonus = 0.20f, SpecialistRangeBonus = 1,

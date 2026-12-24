@@ -50,6 +50,10 @@ namespace SagesOfOzvaram.Combat
             "Dawn and Dusk",
             "Consecration",
             "Guardian Step",
+            "Divine Rebuke",
+            "Halo of Tez",
+            "Sanctified Prelude",
+            "Sunflare Touch",
             "Poison Shot", // reported as "Poison arrow" - the card's own name is "Poison Shot"
             "Track",
             "Vital Shot",

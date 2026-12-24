@@ -38,6 +38,37 @@ namespace SagesOfOzvaram
             // Heal auras (Halo of Tez) linger around their bearer as it moves, and reach allies who move into them.
             ApplyHealAurasOnEnter(unit, tile);
 
+            // Body Guard, on request ("the caster must follow the guarded unit when that
+            // guarded unit moves"): lives HERE rather than only in MoveUnitTowards, since this
+            // one hook fires for every tile ANY movement carries a unit through - walking,
+            // knockback, charges/thrusts, blinks, leaps, teleports, Release, Mercy Reach pulls
+            // alike (see this file's own class doc comment) - so the guard follows no matter how
+            // its ward got moved, not just a deliberate walk. Uses `tile` (the ward's actual new
+            // position right now) rather than unit.Position, which for an animated walk doesn't
+            // reach its final value until the walk's own real-time animation catches up.
+            var wardEffect = unit.StatusEffects.FirstOrDefault(e => e.BodyGuardedBy != null && e.BodyGuardedBy.IsAlive);
+            if (wardEffect != null)
+            {
+                var guard = wardEffect.BodyGuardedBy;
+                var guardHex = _hexGrid.WorldToHex(guard.Position);
+                if (_hexGrid.GetDistance(tile.col, tile.row, guardHex.col, guardHex.row) > 1)
+                {
+                    var occupiedForGuard = _units.Where(u => u.IsAlive && u != guard).Select(u => _hexGrid.WorldToHex(u.Position)).ToHashSet();
+                    var freeAdjacent = _hexGrid.GetNeighbors(tile.col, tile.row)
+                        .Where(n => _hexGrid.IsInBounds(n.col, n.row) && !occupiedForGuard.Contains(n))
+                        .OrderBy(n => _hexGrid.GetDistance(n.col, n.row, guardHex.col, guardHex.row))
+                        .ToList();
+                    if (freeAdjacent.Count > 0)
+                    {
+                        guard.Position = _hexGrid.HexToWorld(freeAdjacent[0].col, freeAdjacent[0].row);
+                        GameLogger.Log($"[bodyguard] {guard.Name} follows {unit.Name} to stay adjacent");
+                    }
+                    // No free tile beside the new position: the guard just can't follow this
+                    // instant (fully boxed in) - the link stays active rather than breaking, on
+                    // the chance a tile frees up before this matters again.
+                }
+            }
+
             var trap = _placedTraps.FirstOrDefault(t => _hexGrid.GetDistance(t.Tile.col, t.Tile.row, tile.col, tile.row) <= t.Range);
             if (trap != null)
             {

@@ -2458,6 +2458,47 @@ namespace SagesOfOzvaram
                 _availableHandCards = new List<object>(hand);
         }
 
+        /// <summary>
+        /// Adds `card` directly to `heroClass`'s own hand - same "just Add it" shape
+        /// EnsureReshuffleCardIfNeeded already uses for Reshuffle, generalized to any
+        /// dynamically-granted card (currently only Sanctified Prelude's own Sanctified Strike
+        /// grant - see ApplyGrantedCards). No hand-size-cap check, matching Reshuffle's own
+        /// precedent (an earned bonus card isn't turned away for a full hand).
+        /// </summary>
+        private void GrantCardToHand(HeroClass heroClass, object card)
+        {
+            if (heroClass == HeroClass.None)
+                return;
+
+            if (!_classHands.TryGetValue(heroClass, out var hand) || hand == null)
+            {
+                hand = new List<object>();
+                _classHands[heroClass] = hand;
+            }
+
+            hand.Add(card);
+
+            if (_playerUnit != null && _playerUnit.Class == heroClass)
+                _availableHandCards = new List<object>(hand);
+        }
+
+        /// <summary>
+        /// Sanctified Prelude, on request: grants whichever SpellCard(s) an outcome's own
+        /// GrantedCard says to the attacker's own class hand (Combat.AttackResolver has no
+        /// hand/deck state to do this itself - see AttackOutcome.GrantedCard's own doc comment).
+        /// Called right after AttackResolver.Resolve returns, from both TryAiAttack and
+        /// ExecutePendingAttack, so an AI-controlled Cleric gets the same card-granting
+        /// follow-through a player-controlled one does.
+        /// </summary>
+        private void ApplyGrantedCards(BaseUnit attacker, List<AttackOutcome> outcomes)
+        {
+            foreach (var card in outcomes.Where(o => o.GrantedCard != null).Select(o => o.GrantedCard))
+            {
+                GrantCardToHand(attacker.Class, card);
+                ShowCombatMessage($"{attacker.Name}'s faith guides a follow-up strike - {card.Name} added to hand!");
+            }
+        }
+
         private void EnsurePlayerHandInitialized()
         {
             if (_playerUnit == null)
@@ -2742,7 +2783,7 @@ namespace SagesOfOzvaram
         /// </summary>
         private List<TurnMenuOption> GetTurnMenuOptions() =>
             TurnMenuBuilder.Build(_playerUnit, GameMode.Combat, _hexGrid, _map, _units, _droppedItems, IsStandingOnGrass(_playerUnit),
-                aggroLocked: PlayerForcedTargets.Count > 0);
+                forcedTargets: PlayerForcedTargets);
 
         /// <summary>
         /// Handle input on the player unit's turn menu: W/S or mouse-hover to highlight an
@@ -3567,6 +3608,55 @@ namespace SagesOfOzvaram
             affordablePath = affordablePath.Where(t => t != start).ToList();
             if (affordablePath.Count == 0)
                 return;
+
+            // Body Guard, on request ("when an enemy unit walks to be ADJACENT to the guarded
+            // unit, the guard will move to that enemy unit's target tile... right before they
+            // get to the adjacent tile, the warrior will automatically walk towards that tile,
+            // and block their path"): scan the WHOLE affordable path (not just its final tile),
+            // so passing close by a guarded unit is intercepted the same as walking straight at
+            // it. Hostility is scoped to the GUARD's own team, not the ward's own TeamRoot - an
+            // untamed Wild ward has its own separate TeamRoot (Owner == null), which would
+            // otherwise make its own guard (and the guard's allies) read as "hostile" to it.
+            for (int i = 0; i < affordablePath.Count; i++)
+            {
+                var stepHex = affordablePath[i];
+                BaseUnit interceptedWard = null, interceptingGuard = null;
+                foreach (var candidate in _units)
+                {
+                    if (!candidate.IsAlive || candidate == unit)
+                        continue;
+                    var guardEffect = candidate.StatusEffects.FirstOrDefault(e => e.BodyGuardedBy != null && e.BodyGuardedBy.IsAlive);
+                    var guard = guardEffect?.BodyGuardedBy;
+                    if (guard == null || guard == unit || GetTeamRoot(unit) == GetTeamRoot(guard))
+                        continue; // the guard itself, or one of its own allies, approaching its ward is never "hostile"
+                    var wardHex = _hexGrid.WorldToHex(candidate.Position);
+                    if (_hexGrid.GetDistance(stepHex.col, stepHex.row, wardHex.col, wardHex.row) <= 1)
+                    {
+                        interceptedWard = candidate;
+                        interceptingGuard = guard;
+                        break;
+                    }
+                }
+
+                if (interceptedWard == null)
+                    continue;
+
+                // Intermediate path tiles may be occupied (passable-through, see
+                // GetPassageBlockingTiles vs GetDestinationBlockingTiles above) - only claim the
+                // tile for the guard if it's actually free right now.
+                bool tileFree = !_units.Any(u => u.IsAlive && u != interceptingGuard && _hexGrid.WorldToHex(u.Position) == stepHex);
+                if (tileFree)
+                {
+                    interceptingGuard.Position = _hexGrid.HexToWorld(stepHex.col, stepHex.row);
+                    ShowCombatMessage($"{interceptingGuard.Name} steps in to block {unit.Name}'s approach to {interceptedWard.Name}!");
+                    GameLogger.Log($"[bodyguard] {interceptingGuard.Name} intercepts {unit.Name}'s approach toward {interceptedWard.Name} at ({stepHex.col},{stepHex.row})");
+                    affordablePath = affordablePath.Take(i).ToList();
+                }
+                break;
+            }
+            if (affordablePath.Count == 0)
+                return; // the very first step was already blocked - nowhere to go at all
+
             int stopIndex = UnitMovement.Traverse(unit, affordablePath, MovementKind.Walk);
             affordablePath = affordablePath.Take(stopIndex + 1).ToList();
             tiles = 0;
@@ -3597,6 +3687,24 @@ namespace SagesOfOzvaram
             // a chunk transition - there's no AI/other units in this mode at all to also check.
             if (_openWorldModeActive && unit == _playerUnit)
                 CheckOpenWorldChunkTransition(finalTile);
+
+            // Body Guard, on request: "if the caster tries to move away from the guarded unit,
+            // warn them that the body guard effect will end" - the move itself is NOT blocked
+            // (unlike the aggro lock's own hard restriction), it's simply let through and then
+            // the link ends right here, with a combat-log warning explaining why.
+            var guardingEffect = unit.StatusEffects.FirstOrDefault(e => e.BodyGuardTarget != null && e.BodyGuardTarget.IsAlive);
+            if (guardingEffect != null)
+            {
+                var ward = guardingEffect.BodyGuardTarget;
+                var wardHex = _hexGrid.WorldToHex(ward.Position);
+                if (_hexGrid.GetDistance(finalTile.col, finalTile.row, wardHex.col, wardHex.row) > 1)
+                {
+                    unit.RemoveStatusEffect(guardingEffect.Name);
+                    ward.RemoveStatusEffect($"Body Guarded by {unit.Name}");
+                    ShowCombatMessage($"{unit.Name} moves out of position - Body Guard on {ward.Name} ends!");
+                    GameLogger.Log($"[bodyguard] {unit.Name}'s Body Guard on {ward.Name} ends - moved out of adjacency");
+                }
+            }
         }
 
         /// <summary>Minimum aggro (of the Aggro System's 0-20 range) before a unit is forced to target whoever it's held against - see Aggro System.</summary>
@@ -3883,6 +3991,7 @@ namespace SagesOfOzvaram
             SpawnAttackAnimations(aiUnit, move, outcomes);
             StartKnockbackTosses(outcomes);
             ShowCombatMessage(BuildCombatLogMessage(aiUnit, move, outcomes), BuildDamageCalcLines(move, outcomes));
+            ApplyGrantedCards(aiUnit, outcomes);
             return true;
         }
 
@@ -6029,6 +6138,10 @@ namespace SagesOfOzvaram
                     ExecuteTargetedHeal(target);
                 else if (_pendingMove.IsAggroReduction)
                     ExecuteAggroReduction(target);
+                else if (_pendingMove.IsAggroGeneration)
+                    ExecuteAggroGeneration(target);
+                else if (_pendingMove.IsBodyGuard)
+                    ExecuteBodyGuard(target);
                 else if (_pendingMove.IsTargetedBuff)
                     ExecuteTargetedBuff(target);
                 else if (_pendingMove.IsTargetedAPGrant)
@@ -6090,7 +6203,12 @@ namespace SagesOfOzvaram
                 return;
             }
 
-            if (target.HP >= target.EffectiveMaxHP)
+            // Sunflare Touch, on request: a buff rides alongside the heal (Fire dealt/Frost
+            // taken/freeze immunity) - still worth casting on an already-full-HP ally purely
+            // for the buff, so the usual "nothing to heal" refusal only applies when there's no
+            // buff to fall back on either.
+            bool hasBuff = _pendingMove.FireDamageDealtBonusPercent > 0f || _pendingMove.FrostDamageTakenReductionPercent > 0f || _pendingMove.GrantsFreezeImmunity;
+            if (target.HP >= target.EffectiveMaxHP && !hasBuff)
             {
                 ShowCombatMessage($"{target.Name} is already at full health.");
                 return;
@@ -6106,10 +6224,33 @@ namespace SagesOfOzvaram
             if (result.Healed > 0 && GetTeamRoot(target) == GetTeamRoot(_playerUnit))
                 BroadcastAggroToHostiles(_playerUnit, 1);
 
+            if (hasBuff)
+            {
+                target.ApplyStatusEffect(new StatusEffect
+                {
+                    Name = _pendingMove.InflictsStatusEffect ?? _pendingMove.Name,
+                    Type = StatusEffectType.Buff,
+                    TurnsRemaining = _pendingMove.StatusDurationTurns,
+                    DamageTypeDealtModifiers = _pendingMove.FireDamageDealtBonusPercent > 0f
+                        ? new Dictionary<DamageType, float> { [DamageType.Fire] = _pendingMove.FireDamageDealtBonusPercent }
+                        : null,
+                    DamageTypeTakenModifiers = _pendingMove.FrostDamageTakenReductionPercent > 0f
+                        ? new Dictionary<DamageType, float> { [DamageType.Frost] = -_pendingMove.FrostDamageTakenReductionPercent }
+                        : null,
+                    // "Impossible for that target to get frozen," on a follow-up request to
+                    // cover freezing in general - blocks both Frostbite (any severity) and Ice
+                    // Nova (Frost Nova's own affliction), the only two frost-elemental
+                    // afflictions in the game.
+                    BlocksFamilies = _pendingMove.GrantsFreezeImmunity ? new[] { StatusEffect.FrostbiteFamily, StatusEffect.IceNovaName } : null,
+                    Source = _playerUnit,
+                });
+            }
+
             string typeText = result.Type.HasValue ? $" {result.Type.Value}" : "";
+            string healClause = result.Healed > 0 ? $", restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP})" : "";
             ShowCombatMessage(target == _playerUnit
-                ? $"{_playerUnit.Name} casts {_pendingMove.Name} on themself, restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP})."
-                : $"{_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}, restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP}).");
+                ? $"{_playerUnit.Name} casts {_pendingMove.Name} on themself{healClause}."
+                : $"{_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}{healClause}.");
 
             if (_pendingSpellCard != null)
                 RemoveCardFromHand(_pendingSpellCard);
@@ -6285,6 +6426,148 @@ namespace SagesOfOzvaram
                 });
                 ShowCombatMessage($"{_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}, calming its aggression ({before} -> {after}).");
             }
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Cast an IsAggroGeneration spell (Taunt): the generating-side mirror of
+        /// CastAggroReduction - same enemy-or-neutral-within-range targeting Clear Mind uses.
+        /// Nothing is paid until a target is picked (ExecuteAggroGeneration).
+        /// </summary>
+        private void CastAggroGeneration(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            _allyTargetCandidates = _units.Where(u => u.IsAlive && GetTeamRoot(u) != GetTeamRoot(_playerUnit)
+                    && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
+                .ToList();
+
+            if (_allyTargetCandidates.Count == 0)
+            {
+                ShowCombatMessage($"No enemy or neutral unit in range for {move.Name}.");
+                return;
+            }
+
+            _pendingMove = move;
+            _pendingSpellCard = card;
+            _cardMenuActive = false;
+            _allyTargetModeActive = true;
+        }
+
+        /// <summary>
+        /// Pay AP/MP, consume the card, and raise `target`'s aggro toward the caster by
+        /// _pendingMove.AggroGeneration. Unlike ExecuteAggroReduction, this always succeeds -
+        /// a taunt works precisely when the target has little or no aggro toward the caster yet.
+        /// </summary>
+        private void ExecuteAggroGeneration(BaseUnit target)
+        {
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
+
+            int before = target.GetAggro(_playerUnit);
+            target.AddAggro(_playerUnit, _pendingMove.AggroGeneration);
+            int after = target.GetAggro(_playerUnit);
+            GameLogger.Log($"[aggro] {_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}: aggro {before} -> {after}");
+            _activeHitReactions.Add(new ActiveHitReaction
+            {
+                Target = target, Duration = 0.6f, NudgeDirection = Vector2.Zero, NudgeScale = 0f,
+                Tint = new Color(255, 120, 80),
+            });
+            ShowCombatMessage($"{_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}, demanding its attention ({before} -> {after}).");
+
+            if (_pendingSpellCard != null)
+                RemoveCardFromHand(_pendingSpellCard);
+
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Cast IsBodyGuard (Bodyguard): opens the ally-targeting mode listing every living ally
+        /// (same team) or neutral (Wild-faction) unit within Range, excluding the caster itself
+        /// and anyone already guarded by someone else. Refused outright if the caster is already
+        /// guarding someone - "the caster gets the buff" (singular) reads as one ward at a time,
+        /// so the old link has to end first rather than silently retargeting (a judgment call).
+        /// Nothing is paid until a target is picked (ExecuteBodyGuard).
+        /// </summary>
+        private void CastBodyGuard(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            if (_playerUnit.StatusEffects.Any(e => e.BodyGuardTarget != null))
+            {
+                ShowCombatMessage($"{_playerUnit.Name} is already guarding {_playerUnit.StatusEffects.First(e => e.BodyGuardTarget != null).BodyGuardTarget.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            _allyTargetCandidates = _units.Where(u => u != _playerUnit && u.IsAlive
+                    && (GetTeamRoot(u) == GetTeamRoot(_playerUnit) || u.Factions.Contains(Faction.Wild))
+                    && !u.StatusEffects.Any(e => e.BodyGuardedBy != null && e.BodyGuardedBy.IsAlive)
+                    && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
+                .ToList();
+
+            if (_allyTargetCandidates.Count == 0)
+            {
+                ShowCombatMessage($"No unguarded ally or neutral unit in range for {move.Name}.");
+                return;
+            }
+
+            _pendingMove = move;
+            _pendingSpellCard = card;
+            _cardMenuActive = false;
+            _allyTargetModeActive = true;
+        }
+
+        /// <summary>
+        /// Pay AP/MP, consume the card, and link caster and target as guard/ward: the caster
+        /// gets "Body Guarding {target}" (StatusEffect.BodyGuardTarget), the target gets "Body
+        /// Guarded by {caster}" (StatusEffect.BodyGuardedBy). Indefinite (TurnsRemaining -1, like
+        /// Pinning) - lasts until broken, not a turn countdown, since nothing about "stay
+        /// adjacent" is naturally turn-limited (no duration was specified). See
+        /// MoveUnitTowards' three Body Guard checks and
+        /// Combat.AttackResolver.ResolveBodyGuardIntercept for what this actually enforces.
+        /// </summary>
+        private void ExecuteBodyGuard(BaseUnit target)
+        {
+            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
+
+            _playerUnit.ApplyStatusEffect(new StatusEffect
+            {
+                Name = $"Body Guarding {target.Name}",
+                Type = StatusEffectType.Buff,
+                TurnsRemaining = -1,
+                BodyGuardTarget = target,
+            });
+            target.ApplyStatusEffect(new StatusEffect
+            {
+                Name = $"Body Guarded by {_playerUnit.Name}",
+                Type = StatusEffectType.Buff,
+                TurnsRemaining = -1,
+                BodyGuardedBy = _playerUnit,
+            });
+
+            GameLogger.Log($"[bodyguard] {_playerUnit.Name} begins guarding {target.Name}");
+            ShowCombatMessage($"{_playerUnit.Name} moves to guard {target.Name}! {_playerUnit.Name} will stay at {target.Name}'s side.");
 
             if (_pendingSpellCard != null)
                 RemoveCardFromHand(_pendingSpellCard);
@@ -7470,10 +7753,11 @@ namespace SagesOfOzvaram
                 return;
             }
 
-            // Aggro lock: a fixated unit may only cast cards that attack a unit (and then only its target).
-            if (PlayerForcedTargets.Count > 0 && !(card is SpellCard lockedSpell && CardIsUnitAttack(lockedSpell)))
+            // Aggro lock (ENRAGED): a fixated unit may only cast cards that attack its forced
+            // target, or ones that only ever affect itself (on request - see CardIsSelfOnly).
+            if (PlayerForcedTargets.Count > 0 && !(card is SpellCard lockedSpell && (CardIsUnitAttack(lockedSpell) || CardIsSelfOnly(lockedSpell))))
             {
-                ShowFixatedRefusal("it can only attack it or move toward it.");
+                ShowFixatedRefusal("it can only attack it, move toward it, or buff/heal itself.");
                 return;
             }
 
@@ -7491,6 +7775,10 @@ namespace SagesOfOzvaram
                     CastTargetedHeal(spellCard);
                 else if (spellCard.Effect.IsAggroReduction)
                     CastAggroReduction(spellCard);
+                else if (spellCard.Effect.IsAggroGeneration)
+                    CastAggroGeneration(spellCard);
+                else if (spellCard.Effect.IsBodyGuard)
+                    CastBodyGuard(spellCard);
                 else if (spellCard.Effect.IsCleanse)
                     CastCleanse(spellCard);
                 else if (spellCard.Effect.IsTargetedBuff)
@@ -7596,6 +7884,7 @@ namespace SagesOfOzvaram
             SpawnAttackAnimations(_playerUnit, _pendingMove, outcomes);
             StartKnockbackTosses(outcomes);
             ShowCombatMessage(BuildCombatLogMessage(_playerUnit, _pendingMove, outcomes), BuildDamageCalcLines(_pendingMove, outcomes));
+            ApplyGrantedCards(_playerUnit, outcomes);
 
             // A spell cast successfully - consume it from the hand, same as any card play.
             if (_pendingSpellCard != null)
@@ -7993,6 +8282,23 @@ namespace SagesOfOzvaram
                         bonusLine += $" -> -{bonusMit.GuardedReductionPercent:P0} Guarded";
                     bonusLine += $" -> {bonusMit.FinalDamage} final damage";
                     lines.Add(bonusLine);
+                }
+
+                if (o.PreludeBonusMitigation != null)
+                {
+                    var preludeMit = o.PreludeBonusMitigation;
+                    string preludeLine = $"    [dmg calc] vs {o.Target.Name}, Sanctified Prelude bonus hit: {preludeMit.InputDamage}";
+                    if (preludeMit.VulnerabilityPercent > 0f)
+                        preludeLine += $" -> +{preludeMit.VulnerabilityPercent:P0} racial vulnerability";
+                    if (preludeMit.StatusTypeModifierSource != null)
+                        preludeLine += $" -> {(preludeMit.StatusTypeModifierPercent >= 0f ? "+" : "")}{preludeMit.StatusTypeModifierPercent:P0} {preludeMit.StatusTypeModifierSource}";
+                    preludeLine += $" -> {(preludeMit.IsPhysical ? "DEF" : "RES")} {preludeMit.MitigationPercent:0.#}% mitigation";
+                    if (preludeMit.MarkedBonusPercent > 0f)
+                        preludeLine += $" -> +{preludeMit.MarkedBonusPercent:P0} Marked";
+                    if (preludeMit.GuardedReductionPercent > 0f)
+                        preludeLine += $" -> -{preludeMit.GuardedReductionPercent:P0} Guarded";
+                    preludeLine += $" -> {preludeMit.FinalDamage} final damage";
+                    lines.Add(preludeLine);
                 }
 
                 foreach (var (modName, modDamage, modMit) in o.ModifierHits)
@@ -8595,10 +8901,13 @@ namespace SagesOfOzvaram
                 {
                     bool hovered = _hexGrid.WorldToHex(candidate.Position) == hoveredHex;
                     bool calming = _pendingMove != null && _pendingMove.IsAggroReduction;
+                    bool generating = _pendingMove != null && _pendingMove.IsAggroGeneration;
                     Color fill = calming
                         ? (hovered ? new Color(160, 210, 255, 180) : new Color(100, 160, 230, 120))
-                        : (hovered ? new Color(160, 255, 170, 180) : new Color(100, 220, 140, 120));
-                    Color outline = hovered ? Color.White : (calming ? Color.LightSkyBlue : Color.LightGreen);
+                        : generating
+                            ? (hovered ? new Color(255, 170, 120, 180) : new Color(230, 130, 80, 120))
+                            : (hovered ? new Color(160, 255, 170, 180) : new Color(100, 220, 140, 120));
+                    Color outline = hovered ? Color.White : (calming ? Color.LightSkyBlue : generating ? Color.Orange : Color.LightGreen);
                     DrawHexFilled(candidate.Position, fill, outline);
 
                     // Clear Mind preview: the target's aggro toward the caster, before -> after (or that it would fail).
@@ -8611,6 +8920,16 @@ namespace SagesOfOzvaram
                         Vector2 size = _font.MeasureString(preview) * 0.4f;
                         _spriteBatch.DrawString(_font, preview, candidate.Position + new Vector2(-size.X / 2f, 22f),
                             aggro > 0 ? Color.LightSkyBlue : Color.Gray, 0f, Vector2.Zero, 0.4f, SpriteEffects.None, 0f);
+                    }
+
+                    // Taunt preview: the target's aggro toward the caster, before -> after - always succeeds, unlike Clear Mind.
+                    if (hovered && generating && _font != null)
+                    {
+                        int aggro = candidate.GetAggro(_playerUnit);
+                        string preview = $"Aggro {aggro} -> {aggro + _pendingMove.AggroGeneration}";
+                        Vector2 size = _font.MeasureString(preview) * 0.4f;
+                        _spriteBatch.DrawString(_font, preview, candidate.Position + new Vector2(-size.X / 2f, 22f),
+                            Color.Orange, 0f, Vector2.Zero, 0.4f, SpriteEffects.None, 0f);
                     }
 
                     // Heal preview: how much this target would actually gain (capped at its max HP).
@@ -9113,7 +9432,7 @@ namespace SagesOfOzvaram
                 else if (_allyTargetModeActive)
                     DrawBottomHint(viewportSize, _pendingMove == null || _pendingMove.IsAllyShield
                         ? "Select a target to shield (yourself included) - E to cancel"
-                        : _pendingMove.IsAggroReduction
+                        : _pendingMove.IsAggroReduction || _pendingMove.IsAggroGeneration
                             ? $"Select an enemy or neutral unit to cast {_pendingMove.Name} on - E to cancel"
                             : $"Select a target for {_pendingMove.Name} - E to cancel");
                 else if (_skillShotModeActive)
@@ -9851,6 +10170,12 @@ namespace SagesOfOzvaram
             if (effect.DamageTypeTakenModifiers != null)
                 foreach (var (damageType, modifier) in effect.DamageTypeTakenModifiers)
                     parts.Add($"{(modifier >= 0f ? "+" : "-")}{Math.Abs(modifier) * 100f:0}% {damageType} dmg taken");
+            if (effect.DamageTypeDealtModifiers != null)
+                foreach (var (damageType, modifier) in effect.DamageTypeDealtModifiers)
+                    parts.Add($"{(modifier >= 0f ? "+" : "-")}{Math.Abs(modifier) * 100f:0}% {damageType} dmg dealt");
+            if (effect.BlocksFamilies != null)
+                foreach (var family in effect.BlocksFamilies)
+                    parts.Add($"immune to {family}");
             if (effect.ZeroesEvasion) parts.Add($"-{unit.Evasion} EVA");
             if (effect.HealPercentMaxHPPerTurn > 0f) parts.Add($"heals {effect.HealPercentMaxHPPerTurn * 100f:0}% max HP/turn");
             if (effect.DamageTakenReductionPercent > 0f) parts.Add($"-{effect.DamageTakenReductionPercent * 100f:0}% damage taken");
@@ -9865,6 +10190,7 @@ namespace SagesOfOzvaram
             if (effect.InvisibilityRevealRange > 0) parts.Add($"hidden beyond {effect.InvisibilityRevealRange} tiles");
             if (effect.SilhouetteExtraRangeOverride > 0) parts.Add($"Silhouette Zone widened to {effect.SilhouetteExtraRangeOverride} tiles past vision");
             if (effect.GuaranteesNextAttackCritAndHit) parts.Add("next attack is a guaranteed hit + crit");
+            if (effect.EmpowersNextMeleeAttack) parts.Add($"next melee hit: +{effect.NextMeleeAttackBonusDamage} Light dmg + Sanctified Strike");
             if (effect.WeaponOnHitFlatDamage > 0) parts.Add($"+{effect.WeaponOnHitFlatDamage} {effect.WeaponOnHitDamageType} dmg per weapon hit");
             if (effect.RestrictsActions) parts.Add("restricts actions");
             if (effect.PreventsMovement) parts.Add("no movement");
@@ -10131,13 +10457,32 @@ namespace SagesOfOzvaram
             var afflictions = unit.StatusEffects
                 .Where(e => e.Type == StatusEffectType.Affliction || e.Type == StatusEffectType.Neutral)
                 .ToList();
-            if (afflictions.Count == 0)
+
+            // ENRAGED (aggro lock - Game1.AggroLock.cs), on request: before this, the only
+            // on-screen sign a unit was forced to attack/approach a target was the one-line
+            // announcement at the start of its own turn - nothing showed it persistently the
+            // rest of the time, so the player had no way to tell WHY a unit's options were
+            // limited without waiting for its turn to come around again. Not a StatusEffect, so
+            // it can't just join `afflictions` above - computed straight from live aggro instead.
+            var enragedAt = GetForcedTargets(unit);
+
+            if (afflictions.Count == 0 && enragedAt.Count == 0)
                 return;
 
             const float textScale = 0.32f;
             const float lineSpacing = 2f;
 
             float y = unit.DrawPosition.Y - 84f;
+
+            if (enragedAt.Count > 0)
+            {
+                string line = $"ENRAGED toward {string.Join(" or ", enragedAt.Select(t => t.Name))}";
+                Vector2 size = _font.MeasureString(line) * textScale;
+                Vector2 pos = new Vector2(unit.DrawPosition.X - size.X / 2f, y);
+                _spriteBatch.DrawString(_font, line, pos, Color.OrangeRed, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+                y += size.Y + lineSpacing;
+            }
+
             foreach (var effect in afflictions)
             {
                 var parts = GetStatusEffectDescriptorParts(unit, effect);

@@ -56,7 +56,7 @@ namespace SagesOfOzvaram
         private void ShowFixatedRefusal(string what)
         {
             var forced = PlayerForcedTargets;
-            ShowCombatMessage($"{_playerUnit.Name} is fixated on {DescribeForcedTargets(_playerUnit, forced)} - {what}");
+            ShowCombatMessage($"{_playerUnit.Name} is ENRAGED towards {DescribeForcedTargets(_playerUnit, forced)} - {what}");
         }
 
         /// <summary>Distance from `hex` to the nearest of `targets`.</summary>
@@ -85,15 +85,32 @@ namespace SagesOfOzvaram
             return DistanceToNearest(_hexGrid.WorldToHex(_playerUnit.Position), targets) <= reach;
         }
 
-        /// <summary>Whether `card` would be cast through the unit-targeted attack path (CastSpellAsAttack) - the only kind of card a fixated unit may cast.</summary>
+        /// <summary>Whether `card` would be cast through the unit-targeted attack path (CastSpellAsAttack) - one of the two kinds of card a fixated unit may cast (see CardIsSelfOnly for the other).</summary>
         private bool CardIsUnitAttack(SpellCard card)
         {
             var m = card.Effect;
-            if (m.IsBlink || m.IsAllyShield || m.IsBeastBond || m.IsTargetedHeal || m.IsAggroReduction || m.IsCleanse
+            if (m.IsBlink || m.IsAllyShield || m.IsBeastBond || m.IsTargetedHeal || m.IsAggroReduction || m.IsAggroGeneration || m.IsCleanse
                 || m.IsTargetedBuff || m.IsLightBeam || m.IsReveal || m.IsTargetedAPGrant || m.IsEnchantWeapon
                 || SpellIsSkillShot(card) || m.IsTameBeast || m.IsPlaceTrap || m.IsReshuffle)
                 return false;
             return SpellCastsAsAttack(card);
+        }
+
+        /// <summary>
+        /// Whether `card` can only ever affect the caster - Range 0 and not HitsAllAdjacent
+        /// guarantees no other unit (ally or enemy) can ever be a target, covering every existing
+        /// self-buff/self-heal/self-utility card (Brace, Battle Cry, Meditate, Conjure Potions,
+        /// Mana Shield, Sanctified Prelude, Bandage Wound, Second Wind, ...). The other kind of
+        /// card a fixated (ENRAGED) unit may cast, on request: "they CAN... buff themselves with
+        /// potions, etc. They can also place buffs on themselves, but not other allied units."
+        /// Deliberately narrower than SpellCaster.IsSelfUtility, which also accepts
+        /// HitsAllAdjacent + TargetsAllies (e.g. Rally Cry, Shield Wall) - those reach OTHER
+        /// allies too, not just the caster, so they stay blocked while fixated.
+        /// </summary>
+        private static bool CardIsSelfOnly(SpellCard card)
+        {
+            var m = card.Effect;
+            return m.Range == 0 && !m.HitsAllAdjacent;
         }
 
         /// <summary>
@@ -116,13 +133,19 @@ namespace SagesOfOzvaram
             return true;
         }
 
-        /// <summary>Start of a unit's turn: say so if it's fixated, so the player knows why its options are limited.</summary>
+        /// <summary>
+        /// Start of a unit's turn: say so if it's fixated (ENRAGED, on request - "10 or more
+        /// aggression towards another unit"), so the player knows why its options are limited.
+        /// Exact wording on request: "[Unit] is ENRAGED towards [Other unit]! [Unit] MUST attack
+        /// or move towards [Other unit]".
+        /// </summary>
         private void AnnounceAggroLock(BaseUnit unit)
         {
             var forced = GetForcedTargets(unit);
             if (forced.Count == 0)
                 return;
-            ShowCombatMessage($"{unit.Name} is fixated on {DescribeForcedTargets(unit, forced)} - it can only attack {(forced.Count == 1 ? "it" : "one of them")} or move toward {(forced.Count == 1 ? "it" : "them")}.");
+            string targetNames = string.Join(" or ", forced.Select(t => t.Name));
+            ShowCombatMessage($"{unit.Name} is ENRAGED towards {targetNames}! {unit.Name} MUST attack or move towards {targetNames}.");
             GameLogger.Log($"[aggro lock] {unit.Name} fixated on {DescribeForcedTargets(unit, forced)}");
         }
     }

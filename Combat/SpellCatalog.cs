@@ -35,7 +35,7 @@ namespace SagesOfOzvaram.Combat
             new Move("Arcane Bolt", "A bolt of raw arcane force.",
                 apCost: 1, mpCost: 2, range: 5, baseAccuracy: 0.85f, baseDamage: 1,
                 intelligenceDivisor: 2f, damageType: DamageType.Magical,
-                animationType: AttackAnimationType.Shooting),
+                animationType: AttackAnimationType.Shooting) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/ArcaneBolt_CardArt");
 
         // --- Generic Spells: RequiredClass null, available to any class ---
@@ -149,7 +149,7 @@ namespace SagesOfOzvaram.Combat
                 apCost: 1, mpCost: 4, range: 0, baseAccuracy: 0.85f, baseDamage: 3,
                 intelligenceDivisor: 4f, damageType: DamageType.Fire,
                 hitsRadiusAroundSelf: 3, inflictsStatusEffect: "Weak Burning", statusEffectChance: 0.70f,
-                statusDurationTurns: 5, ignitesGrassInRadius: true, requiresTarget: false),
+                statusDurationTurns: 5, ignitesGrassInRadius: true, requiresTarget: false) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/Flames_CardArt");
 
         public static readonly SpellCard IceSpike = new SpellCard(
@@ -166,7 +166,7 @@ namespace SagesOfOzvaram.Combat
                 bleedRank: StatusRank.Weak,
                 animationType: AttackAnimationType.Shooting,
                 secondaryBaseDamage: 1, secondaryDamageType: DamageType.Sharp, secondaryStrengthScaling: 0.09f,
-                secondaryStatusEffect: "Bleeding", secondaryStatusEffectChance: 0.05f),
+                secondaryStatusEffect: "Bleeding", secondaryStatusEffectChance: 0.05f) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/IceSpike_CardArt");
 
         public static readonly SpellCard ChainLightning = new SpellCard(
@@ -180,7 +180,7 @@ namespace SagesOfOzvaram.Combat
                 intelligenceDivisor: 3f, damageType: DamageType.Electric,
                 inflictsStatusEffect: "Shocked", statusEffectChance: 0.15f,
                 animationType: AttackAnimationType.Shooting,
-                chainJumpsMin: 3, chainJumpsMax: 5, chainRange: 2, chainDamageMultiplier: 0.6f),
+                chainJumpsMin: 3, chainJumpsMax: 5, chainRange: 2, chainDamageMultiplier: 0.6f) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/ChainLightning_CardArt");
 
         public static readonly SpellCard EnchantWeapon = new SpellCard(
@@ -203,6 +203,7 @@ namespace SagesOfOzvaram.Combat
                 inflictsStatusEffect: "Moderate Burning", statusEffectChance: 1f, statusDurationTurns: 5,
                 requiresTarget: false, unavoidable: true)
             {
+                AttackType = AttackType.Ranged,
                 ChannelOtherUnitTurns = 3,
                 Projectile = new ProjectileSpec
                 {
@@ -231,7 +232,7 @@ namespace SagesOfOzvaram.Combat
                 hitsRadiusAroundSelf: 4, inflictsStatusEffect: StatusEffect.IceNovaName, statusEffectChance: 1f,
                 statusDurationTurns: 3, requiresTarget: false,
                 secondaryStatusEffect: "Weak Frostbite", secondaryStatusEffectChance: 0.05f,
-                unavoidable: true),
+                unavoidable: true) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/FrostNova_CardArt");
 
         public static readonly SpellCard ArcaneShield = new SpellCard(
@@ -251,7 +252,7 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Sorcerer,
             new Move("Curse", "Whisper a hex that saps strength and steadiness alike.",
                 apCost: 1, mpCost: 3, range: 4, baseAccuracy: 0.85f, baseDamage: 0,
-                inflictsStatusEffect: "Cursed", statusEffectChance: 0.80f, statusDurationTurns: 3),
+                inflictsStatusEffect: "Cursed", statusEffectChance: 0.80f, statusDurationTurns: 3) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/Curse_CardArt");
 
         public static readonly SpellCard StilledTongue = new SpellCard(
@@ -264,6 +265,7 @@ namespace SagesOfOzvaram.Combat
                 inflictsStatusEffect: StatusEffect.SilencedName, statusEffectChance: 0.75f,
                 unavoidable: true)
             {
+                AttackType = AttackType.Ranged,
                 // Stilled Tongue's own rule: the next turn is certain, then a coin flip at the end
                 // of each turn, 4 turns at most. Other Silence sources set their own.
                 StatusRollingDuration = new RollingDuration { GuaranteedTurns = 1, MaxTurns = 4, ContinueChance = 0.5f },
@@ -282,6 +284,11 @@ namespace SagesOfOzvaram.Combat
                 hitsRadiusAroundSelf: 1, requiresTarget: false, unavoidable: true,
                 canInflictKnockdown: true, knockdownChanceIfStrongerStr: 0.15f, knockdownChanceOtherwise: 0.15f)
             {
+                // Melee, on request ("Attacks themselves should have the type 'Melee' or
+                // 'Ranged'") - the teleport closes the distance; the actual hit lands by
+                // proximity the instant the caster arrives beside the target ("already
+                // swinging"), not a bolt thrown from range.
+                AttackType = AttackType.Melee,
                 TargetsTile = true,
                 RequiresUnoccupiedTile = true,
                 TeleportsCaster = true,
@@ -298,6 +305,7 @@ namespace SagesOfOzvaram.Combat
                 intelligenceDivisor: 3f, damageType: DamageType.Magical,
                 animationType: AttackAnimationType.Shooting)
             {
+                AttackType = AttackType.Ranged,
                 DamagePerTargetMP = 0.5f,
             },
             "imgs/Cards/Spells/ManaBurn_CardArt");
@@ -313,6 +321,7 @@ namespace SagesOfOzvaram.Combat
                 critChance: 0.05f, critMultiplier: 2f,
                 animationType: AttackAnimationType.Shooting)
             {
+                AttackType = AttackType.Ranged,
                 HitCountMin = 3,
                 HitCountMax = 5,
                 PerHitDamageVariance = 0.4f,
@@ -340,6 +349,7 @@ namespace SagesOfOzvaram.Combat
                 critChance: 0.15f, critMultiplier: 2.5f,
                 requiresTarget: false, unavoidable: true)
             {
+                AttackType = AttackType.Ranged,
                 ChannelOtherUnitTurns = 3,
                 Projectile = new ProjectileSpec
                 {
@@ -402,7 +412,7 @@ namespace SagesOfOzvaram.Combat
             new Move("Radiant Bolt", "A narrow shaft of pure, sacred light.",
                 apCost: 1, mpCost: 3, range: 4, baseAccuracy: 0.85f, baseDamage: 5,
                 intelligenceDivisor: 5f, damageType: DamageType.Light,
-                animationType: AttackAnimationType.Shooting),
+                animationType: AttackAnimationType.Shooting) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/RadiantBolt_CardArt");
 
         public static readonly SpellCard BlessingOfLight = new SpellCard(
@@ -441,7 +451,7 @@ namespace SagesOfOzvaram.Combat
             new Move("Dawnfire Smite", "A crack of sunrise, forged into judgment.",
                 apCost: 1, mpCost: 4, range: 5, baseAccuracy: 1f, baseDamage: 7,
                 intelligenceDivisor: 4f, damageType: DamageType.Light, targetsAllies: true)
-            { LightBeamTurns = 5 },
+            { AttackType = AttackType.Ranged, LightBeamTurns = 5 },
             "imgs/Cards/Spells/DawnfireSmite_CardArt");
 
         public static readonly SpellCard MercyReach = new SpellCard(
@@ -495,6 +505,7 @@ namespace SagesOfOzvaram.Combat
                 apCost: 1, mpCost: 4, range: 3, baseAccuracy: 0.80f, baseDamage: 0,
                 damageType: DamageType.Light)
             {
+                AttackType = AttackType.Ranged,
                 // Base damage by the target's aggro toward the caster (index = aggro; 20 is the aggro cap).
                 //                     0-4 (next to none) | 5-9 (low)     | 10-14 (moderate) | 15-19 (high)       | 20 (a lot)
                 DamageByTargetAggro = new[] { 1, 1, 1, 1, 1,   3, 3, 4, 4, 5,   7, 8, 9, 10, 11,   13, 14, 15, 16, 17,   25 },
@@ -511,44 +522,128 @@ namespace SagesOfOzvaram.Combat
             { HealAuraRadius = 5, HealAuraBase = 1, HealAuraIntDivisor = 10f, HealAuraUpkeepMP = 1, HealType = DamageType.Light },
             "imgs/Cards/Spells/HaloOfTez_CardArt");
 
-        public static readonly SpellCard SanctifiedStrike = new SpellCard(
-            "Sanctified Strike",
-            "A righteous melee blow empowered by faith: deal 6 + STR/3 + INT/6 LIGHT damage to a target.",
+        /// <summary>
+        /// Reworked from a plain melee-damage spell into a self-buff, on request ("This spell
+        /// will introduce a new feature, in which when cast, another card is placed on the
+        /// caster's hand"). +3 STR for the full 5 turns is independent of the melee empowerment
+        /// (see Move.EmpowersNextMeleeAttack's own doc comment) and keeps ticking down
+        /// regardless of whether/when that empowerment is ever actually consumed. "Slightly" (STR)
+        /// and "low" (bonus damage/INT scaling) were never given exact numbers, so both are a
+        /// judgment call matching this Cleric kit's other low-end buffs/hits (Rally Cry's own
+        /// +4 STR, Sunflare Touch's own 4 baseDamage).
+        /// </summary>
+        public static readonly SpellCard SanctifiedPrelude = new SpellCard(
+            "Sanctified Prelude",
+            "Empower your next melee strike with 3 + INT/8 LIGHT damage and gain +3 STR, for 5 turns. The first melee blow you land also places a Sanctified Strike card in your hand.",
             HeroClass.Cleric,
-            new Move("Sanctified Strike", "Steel and faith, bound together in one blow.",
-                apCost: 1, mpCost: 3, range: 1, baseAccuracy: 0.88f, baseDamage: 6,
-                strengthDivisor: 3f, intelligenceDivisor: 6f, damageType: DamageType.Magical),
+            new Move("Sanctified Prelude", "A moment of faith, before the steel falls.",
+                apCost: 1, mpCost: 3, range: 0, baseAccuracy: 1f, baseDamage: 0,
+                inflictsStatusEffect: "Sanctified Prelude", statusDurationTurns: 5, strengthBuff: 3)
+            { EmpowersNextMeleeAttack = true, NextMeleeAttackBonusDamage = 3, NextMeleeAttackBonusIntDivisor = 8f },
             "imgs/Cards/Spells/SanctifiedStrike_CardArt");
 
+        /// <summary>
+        /// Auto-granted only, on request ("Sanctified Strike should only be placed in the
+        /// caster's hand ONCE while the buff lasts") - mirrors Reshuffle's own exclusion:
+        /// deliberately NOT part of AllCards below, so GetSpellsForClass/GetAllCards/every
+        /// deck-building path never draws it randomly; it only ever reaches a hand via
+        /// SanctifiedPrelude's own melee empowerment (Combat.AttackResolver.ResolveAgainst,
+        /// Game1.ApplyGrantedCards). RequiredClass: null, same reasoning as Reshuffle - the grant
+        /// logic already decides who gets one, not this card's own data. Reuses the OLD
+        /// "Sanctified Strike" name/slot for a brand-new mid-range spell: low LIGHT damage, low
+        /// INT scaling, guaranteed (100%) 1-turn Stun - same guaranteed-stun shape as the
+        /// Warrior's own Shield Bash (WeaponCatalog). None of "mid-range"/"low" were given exact
+        /// numbers, so range 3 (matching Divine Rebuke) and baseDamage/IntelligenceDivisor a
+        /// notch below Sunflare Touch's own 4/5f are judgment calls.
+        /// </summary>
+        public static readonly SpellCard SanctifiedStrike = new SpellCard(
+            "Sanctified Strike",
+            "A searing mid-range bolt of faith: deal 4 + INT/7 LIGHT damage to a target and stun them for 1 turn.",
+            requiredClass: null,
+            new Move("Sanctified Strike", "A searing bolt of faith, loosed from a distance.",
+                apCost: 1, mpCost: 4, range: 3, baseAccuracy: 0.85f, baseDamage: 4,
+                intelligenceDivisor: 7f, damageType: DamageType.Light,
+                inflictsStatusEffect: "Stunned", statusEffectChance: 1.0f, statusDurationTurns: 1) { AttackType = AttackType.Ranged },
+            "imgs/Cards/Spells/SanctifiedStrike_CardArt");
+
+        /// <summary>
+        /// Reworked on request - the old "heal an ally, damage a nearby enemy" dual-target design
+        /// turned out to have no real execution path at all (TargetsAllies skips the attack
+        /// pipeline entirely, and its own BaseDamage &gt; 0 also failed the self/ally-utility
+        /// heal/buff check - no dispatch ever handled it, so casting it just showed "can't be
+        /// cast yet"). Dropped the enemy-damage half (confirmed with the user) and kept this a
+        /// pure single-target heal + buff, which lets it run through the same proven
+        /// `Move.IsTargetedHeal`/`Game1.ExecuteTargetedHeal` path Tez's Mercy/Mercy Reach already
+        /// use. New buff, on request: "Increase the target's FIRE damage and decrease ICE
+        /// damage. Make it so that it's impossible for that target to get frozen" - read as a
+        /// buff ON the healed ally (warmed through, not scorched), not a debuff on an enemy,
+        /// since granting frost immunity to a foe would make no sense. +20% Fire dealt (new
+        /// `StatusEffect.DamageTypeDealtModifiers`, the dealing-side mirror of the existing
+        /// `DamageTypeTakenModifiers` Wet already uses) / -30% Frost taken (the existing
+        /// `DamageTypeTakenModifiers` itself, same mechanism, same -30% Wet already uses for
+        /// Fire) / immune to getting frozen at all for 3 turns (`BlocksFamilies`, the same
+        /// mechanism Wet already uses to block Burning - blocks both Frostbite at any severity
+        /// AND Ice Nova, Frost Nova's own affliction, on a follow-up request to cover "freezing"
+        /// in general rather than Frostbite alone) - none of "increase"/"decrease" were given
+        /// exact numbers or a duration, so all three are judgment calls matching Wet's own scale.
+        /// </summary>
         public static readonly SpellCard SunflareTouch = new SpellCard(
             "Sunflare Touch",
-            "A gentle touch that warms the soul and scorches the body: heal an ally for 8 HP and deal 4 + INT/5 LIGHT damage to a nearby enemy.",
+            "Warm an ally's soul with sunlight: heal 8 HP, and for 3 turns their own Fire damage is boosted 20%, Frost damage taken is reduced 30%, and they can't be frozen.",
             HeroClass.Cleric,
-            new Move("Sunflare Touch", "Light that heals the faithful and burns the impure.",
-                apCost: 1, mpCost: 4, range: 2, baseAccuracy: 0.80f, baseDamage: 4,
-                intelligenceDivisor: 5f, damageType: DamageType.Magical,
-                healFlat: 8, targetsAllies: true)
-            { HealType = DamageType.Light },
+            new Move("Sunflare Touch", "A touch of sunlight, carried all the way through.",
+                apCost: 1, mpCost: 4, range: 2, baseAccuracy: 1f, baseDamage: 0,
+                healFlat: 8, targetsAllies: true,
+                inflictsStatusEffect: "Sunflare Blessing", statusDurationTurns: 3)
+            { HealType = DamageType.Light, FireDamageDealtBonusPercent = 0.20f, FrostDamageTakenReductionPercent = 0.30f, GrantsFreezeImmunity = true },
             "imgs/Cards/Spells/SunflareTouch_CardArt");
 
         // --- Warrior Spells: buffs (self/allies), summoned weapons/shields/armor, weapon techniques ---
 
+        /// <summary>
+        /// Reworked on request: "it should function similarly to Cleric's 'Clear Mind', but it
+        /// should generate SEVEN aggression from a single target towards the caster." The old
+        /// version inflicted a status named "Taunting" that had no case in
+        /// AttackResolver.InflictMoveStatusEffect's switch at all - it silently did nothing
+        /// beyond the generic 1-point placement aggro every afflication-placement attempt grants
+        /// for free, so Taunt never actually taunted anyone. Now a single-target pick (like Clear
+        /// Mind) via the new `Move.AggroGeneration`/`Game1.CastAggroGeneration` pair - the
+        /// generating-side mirror of `AggroReduction`/`CastAggroReduction` Clear Mind already
+        /// uses, same enemy-or-neutral-within-range targeting, but always succeeds (no "target
+        /// has no aggro to remove" failure condition makes sense in reverse).
+        /// </summary>
         public static readonly SpellCard Taunt = new SpellCard(
             "Taunt",
-            "Taunts every enemy within 3 tiles, sharply increasing their aggression toward the warrior.",
+            "Demand a single enemy or neutral target's attention: generate 7 aggression from them toward the warrior.",
             HeroClass.Warrior,
             new Move("Taunt", "Make yourself impossible to ignore.",
-                apCost: 1, mpCost: 2, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                inflictsStatusEffect: "Taunting", statusDurationTurns: 2),
+                apCost: 1, mpCost: 2, range: 3, baseAccuracy: 1f, baseDamage: 0)
+            { AggroGeneration = 7 },
             "imgs/Cards/Spells/Taunt_CardArt");
 
+        /// <summary>
+        /// Reworked on request into a full positional guard/ward mechanic, replacing the old
+        /// "redirect damage from any ally within 3 tiles for 1 turn" version - which, like
+        /// several other cards reworked this session, had no case in
+        /// AttackResolver.InflictMoveStatusEffect's switch for "Bodyguarding" at all, so it never
+        /// actually redirected anything. Now a single ally/neutral target within 1 tile: the
+        /// caster gets "Body Guarding {target}" (StatusEffect.BodyGuardTarget), the target gets
+        /// "Body Guarded by {caster}" (StatusEffect.BodyGuardedBy) - no fixed duration (like
+        /// Pinning, it lasts until broken, not a turn countdown, since nothing about "stay
+        /// adjacent" is naturally turn-limited). See Game1's Body Guard region
+        /// (CastBodyGuard/ExecuteBodyGuard/MoveUnitTowards' three reactive checks) and
+        /// Combat.AttackResolver.ResolveBodyGuardIntercept for what the three requested rules
+        /// (follow-and-warn, intercept an approaching enemy, swap places or intercept a ranged
+        /// hit) actually do.
+        /// </summary>
         public static readonly SpellCard Bodyguard = new SpellCard(
             "Bodyguard",
-            "For 1 turn, redirects damage aimed at any ally within 3 tiles onto the warrior instead.",
+            "Guard an ally or neutral unit within 1 tile: you must stay adjacent to them, you'll block enemies closing in and intercept ranged hits aimed at them, and you'll swap places and take the hit yourself if one reaches them in melee anyway.",
             HeroClass.Warrior,
-            new Move("Bodyguard", "Step between your allies and harm.",
-                apCost: 1, mpCost: 3, range: 3, baseAccuracy: 1f, baseDamage: 0,
-                targetsAllies: true, inflictsStatusEffect: "Bodyguarding", statusDurationTurns: 1),
+            new Move("Bodyguard", "Step between your ally and harm.",
+                apCost: 1, mpCost: 3, range: 1, baseAccuracy: 1f, baseDamage: 0,
+                targetsAllies: true)
+            { IsBodyGuard = true },
             "imgs/Cards/Spells/Bodyguard_CardArt");
 
         public static readonly SpellCard Rage = new SpellCard(
@@ -566,7 +661,7 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Warrior,
             new Move("Mighty Slash", "One devastating swing, whatever's in hand.",
                 apCost: 1, mpCost: 3, range: 1, baseAccuracy: 0.90f, baseDamage: 4,
-                strengthDivisor: 2f, damageType: DamageType.Sharp),
+                strengthDivisor: 2f, damageType: DamageType.Sharp) { AttackType = AttackType.Melee },
             "imgs/Cards/Spells/MightySlash_CardArt");
 
         public static readonly SpellCard SummonBlade = new SpellCard(
@@ -610,7 +705,7 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Warrior,
             new Move("Whirlwind", "A spinning arc of steel.",
                 apCost: 1, mpCost: 3, range: 1, baseAccuracy: 0.85f, baseDamage: 6,
-                strengthDivisor: 3f, damageType: DamageType.Sharp, hitsAllAdjacent: true),
+                strengthDivisor: 3f, damageType: DamageType.Sharp, hitsAllAdjacent: true) { AttackType = AttackType.Melee },
             "imgs/Cards/Spells/Whirlwind_CardArt");
 
         public static readonly SpellCard Execute = new SpellCard(
@@ -619,7 +714,7 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Warrior,
             new Move("Execute", "End it.",
                 apCost: 1, mpCost: 3, range: 1, baseAccuracy: 0.85f, baseDamage: 5,
-                strengthDivisor: 3f, damageType: DamageType.Sharp),
+                strengthDivisor: 3f, damageType: DamageType.Sharp) { AttackType = AttackType.Melee },
             "imgs/Cards/Spells/Execute_CardArt");
 
         public static readonly SpellCard Charge = new SpellCard(
@@ -628,7 +723,11 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Warrior,
             new Move("Charge", "Close the distance before they can react.",
                 apCost: 1, mpCost: 3, range: 3, baseAccuracy: 0.85f, baseDamage: 5,
-                strengthDivisor: 3f, damageType: DamageType.Sharp, attackerAdvanceTiles: 3),
+                strengthDivisor: 3f, damageType: DamageType.Sharp, attackerAdvanceTiles: 3)
+                // Melee, on request - "closing the gap instantly" then slamming in means the
+                // actual hit lands up close, same reasoning as Teleport Strike/Sword Pierce, not
+                // a range check (a Charge cast at Range 3 is still a melee blow on arrival).
+                { AttackType = AttackType.Melee },
             "imgs/Cards/Spells/Charge_CardArt");
 
         public static readonly SpellCard BattleCry = new SpellCard(
@@ -655,7 +754,7 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Warrior,
             new Move("Disarm", "A precise strike aimed at the grip, not the target.",
                 apCost: 1, mpCost: 2, range: 1, baseAccuracy: 0.75f, baseDamage: 0,
-                inflictsStatusEffect: "Disarmed", statusEffectChance: 0.70f, statusDurationTurns: 2),
+                inflictsStatusEffect: "Disarmed", statusEffectChance: 0.70f, statusDurationTurns: 2) { AttackType = AttackType.Melee },
             "imgs/Cards/Spells/Disarm_CardArt");
 
         public static readonly SpellCard IronWill = new SpellCard(
@@ -707,7 +806,7 @@ namespace SagesOfOzvaram.Combat
             new Move("Multi-Shot", "Why loose one arrow when you can loose three.",
                 apCost: 1, mpCost: 3, range: 5, baseAccuracy: 0.80f, baseDamage: 5,
                 strengthDivisor: 4f, damageType: DamageType.Sharp, animationType: AttackAnimationType.Shooting,
-                isMultiShot: true, requiredWeaponTypes: new[] { WeaponType.Bow, WeaponType.Crossbow }),
+                isMultiShot: true, requiredWeaponTypes: new[] { WeaponType.Bow, WeaponType.Crossbow }) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/MultiShot_CardArt");
 
         public static readonly SpellCard PiercingShot = new SpellCard(
@@ -717,7 +816,7 @@ namespace SagesOfOzvaram.Combat
             new Move("Piercing Shot", "One line, drawn straight through everything in it.",
                 apCost: 1, mpCost: 3, range: 5, baseAccuracy: 0.85f, baseDamage: 8,
                 strengthDivisor: 3.5f, damageType: DamageType.Sharp, animationType: AttackAnimationType.Shooting,
-                hitsLine: true),
+                hitsLine: true) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/PiercingShot_CardArt");
 
         public static readonly SpellCard ExplosiveTrap = new SpellCard(
@@ -757,7 +856,7 @@ namespace SagesOfOzvaram.Combat
             HeroClass.Hunter,
             new Move("Hunter's Mark", "Once marked, there's nowhere left to hide.",
                 apCost: 1, mpCost: 2, range: 5, baseAccuracy: 0.90f, baseDamage: 0,
-                inflictsStatusEffect: "Marked", statusEffectChance: 0.90f, statusDurationTurns: 3),
+                inflictsStatusEffect: "Marked", statusEffectChance: 0.90f, statusDurationTurns: 3) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/HuntersMark_CardArt");
 
         public static readonly SpellCard Disengage = new SpellCard(
@@ -789,7 +888,7 @@ namespace SagesOfOzvaram.Combat
                 apCost: 1, mpCost: 4, range: 5, baseAccuracy: 0.75f, baseDamage: 3,
                 strengthDivisor: 8f, damageType: DamageType.Sharp,
                 requiredWeaponTypes: new[] { WeaponType.Bow, WeaponType.Crossbow },
-                weaponDamagePercent: 0.5f, hitsRadius: 4),
+                weaponDamagePercent: 0.5f, hitsRadius: 4) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/RainOfArrows_CardArt");
 
         public static readonly SpellCard PoisonShot = new SpellCard(
@@ -800,7 +899,7 @@ namespace SagesOfOzvaram.Combat
                 apCost: 1, mpCost: 2, range: 5, baseAccuracy: 0.85f, baseDamage: 4,
                 strengthDivisor: 5f, damageType: DamageType.Sharp,
                 inflictsStatusEffect: "Poisoned", statusEffectChance: 0.65f, statusDurationTurns: 3,
-                requiredWeaponTypes: new[] { WeaponType.Bow, WeaponType.Crossbow }),
+                requiredWeaponTypes: new[] { WeaponType.Bow, WeaponType.Crossbow }) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/PoisonShot_CardArt");
 
         public static readonly SpellCard NetShot = new SpellCard(
@@ -810,7 +909,7 @@ namespace SagesOfOzvaram.Combat
             new Move("Net Shot", "Sometimes the point isn't to hurt them.",
                 apCost: 1, mpCost: 2, range: 4, baseAccuracy: 0.85f, baseDamage: 2,
                 strengthDivisor: 6f, damageType: DamageType.Sharp,
-                inflictsStatusEffect: "Snared", statusEffectChance: 0.80f, statusDurationTurns: 2),
+                inflictsStatusEffect: "Snared", statusEffectChance: 0.80f, statusDurationTurns: 2) { AttackType = AttackType.Ranged },
             "imgs/Cards/Spells/NetShot_CardArt");
 
         public static readonly SpellCard Track = new SpellCard(
@@ -868,7 +967,7 @@ namespace SagesOfOzvaram.Combat
             Fireball, FrostNova, ArcaneShield, StilledTongue, TeleportStrike, ManaBurn, ArcaneBarrage, ArcaneOrb, // Arcane Barrage took Magic Missile's slot (and ID)
             TezsMercy, ClearMind, MinorCleanse, RadiantBolt, BlessingOfLight, HallowedWard, TezsVigil,
             DawnfireSmite, MercyReach, DawnAndDusk, Consecration, GuardianStep, DivineRebuke, HaloOfTez,
-            SanctifiedStrike, SunflareTouch,
+            SanctifiedPrelude, SunflareTouch,
             Taunt, Bodyguard, Rage, MightySlash, SummonBlade, SummonShield, ConjureArmor,
             ShieldWall, Whirlwind, Execute, Charge, BattleCry, CounterStance, Disarm, IronWill,
             PlaceTrap, TameBeast, EagleEye, MultiShot, PiercingShot, ExplosiveTrap, Camouflage,

@@ -135,7 +135,29 @@ namespace SagesOfOzvaram.Units
         }
 
         /// <summary>Tiles this unit can move per AP spent: 1 by default, +1 for every 15 (effective) Speed.</summary>
-        public int TilesPerAP => 1 + EffectiveSpeed / 15;
+        private int OwnTilesPerAP => 1 + EffectiveSpeed / 15;
+
+        /// <summary>
+        /// Body Guard, on request ("their speed stat stays intact, HOWEVER... they can only
+        /// move the amount of tiles the caster can move - a slight nerf... so the caster can't
+        /// move more tiles than they usually can by 'bussing' on the guarded unit"): a guarded
+        /// unit's own Speed/EffectiveSpeed/turn order are all untouched - only how far it can
+        /// actually walk per AP is capped to whichever is lower, its own or its guard's, since
+        /// the guard's own free instant-follow (see Game1.OnUnitEnteredTile) would otherwise let
+        /// a slow guard get hauled around at a fast ward's own movement budget for free.
+        /// Deliberately reads the guard's OwnTilesPerAP, not its own TilesPerAP (which could
+        /// recurse back through this same cap), so even a pathological guard-of-a-guard-of-a-
+        /// guard cycle can never stack overflow - each ward is capped by its immediate guard's
+        /// own innate movement only, not any further chain beyond that.
+        /// </summary>
+        public int TilesPerAP
+        {
+            get
+            {
+                var guardEffect = StatusEffects.FirstOrDefault(e => e.BodyGuardedBy != null && e.BodyGuardedBy.IsAlive);
+                return guardEffect != null ? Math.Min(OwnTilesPerAP, guardEffect.BodyGuardedBy.OwnTilesPerAP) : OwnTilesPerAP;
+            }
+        }
 
         /// <summary>Current world position - jumps instantly when set directly. To animate a walk across several tiles instead, use SetMovementPath.</summary>
         public Vector2 Position { get; set; }

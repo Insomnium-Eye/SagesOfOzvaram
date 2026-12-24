@@ -118,6 +118,9 @@ namespace SagesOfOzvaram.Combat
         /// <summary>Per-DamageType multiplier on damage taken while this effect is active (e.g. Wet: Fire -0.30, Electric +0.50), applied in BaseUnit.TakeDamage BEFORE DEF/RES mitigation, same spot as a racial vulnerability. Several effects multiply together. Null = none.</summary>
         public Dictionary<DamageType, float> DamageTypeTakenModifiers;
 
+        /// <summary>Per-DamageType multiplier on damage this unit DEALS while this effect is active (e.g. Sunflare Blessing: Fire +X%) - the dealing-side mirror of DamageTypeTakenModifiers, applied in Combat.AttackResolver.ResolveAgainst to the attacker's own hit, before the target's own TakeDamage (so the target's DEF/RES/vulnerabilities still apply normally on top). Several effects multiply together. Null = none.</summary>
+        public Dictionary<DamageType, float> DamageTypeDealtModifiers;
+
         /// <summary>% EffectiveEvasion is multiplicatively reduced by while this effect is active (e.g. Muddy: 0.20 = -20%). Strongest active one wins, same rule as AccuracyReductionPercent.</summary>
         public float EvasionReductionPercent;
 
@@ -549,6 +552,19 @@ namespace SagesOfOzvaram.Combat
         /// <summary>The unit this effect's caster is currently pinning to the ground (Pinning only - see BaseUnit.TryStandUp/Game1's "Stand Up" handling) - unused by every other effect.</summary>
         public BaseUnit PinnedTarget;
 
+        /// <summary>
+        /// Body Guard, on request: the "Body Guarding {ward}" effect's own side of the link -
+        /// the ally/neutral unit this effect's caster is currently guarding. Unused by every
+        /// other effect. The effect names are per-pair (dynamic), unlike "Pinning"'s fixed name,
+        /// so lookups use this field directly rather than matching on Name - see Game1's own
+        /// Body Guard region (CastBodyGuard/ExecuteBodyGuard/MoveUnitTowards' reactive checks)
+        /// and Combat.AttackResolver.ResolveBodyGuardIntercept.
+        /// </summary>
+        public BaseUnit BodyGuardTarget;
+
+        /// <summary>The "Body Guarded by {guard}" effect's own side of the link - the unit currently guarding the unit this effect is attached to. The mirror of BodyGuardTarget, living on the WARD's own StatusEffect instead of the guard's. Unused by every other effect.</summary>
+        public BaseUnit BodyGuardedBy;
+
         /// <summary>True = while active, the affected unit's turn menu is replaced entirely by just EndEffectLabel (if affordable/allowed) plus End Turn - see BaseUnit.GetRestrictingEffect/TryEndRestrictingEffect.</summary>
         public bool RestrictsActions;
         public string EndEffectLabel;
@@ -610,5 +626,21 @@ namespace SagesOfOzvaram.Combat
         /// them - "the NEXT attack" is singular. False (the default) = no guarantee active.
         /// </summary>
         public bool GuaranteesNextAttackCritAndHit;
+
+        /// <summary>
+        /// Sanctified Prelude, on request: true = this unit's NEXT MELEE attack to actually land
+        /// (Combat.AttackResolver.ResolveAgainst - move.GetEffectiveRange(attacker, sourceWeapon)
+        /// &lt;= 1, and the hit must land) deals NextMeleeAttackBonusDamage flat LIGHT damage on
+        /// top (scaled by NextMeleeAttackBonusIntDivisor), mitigated separately - same shape as a
+        /// specialist weapon's own flat bonus hit (Move.GetSpecialistBonusDamage) - and ALSO
+        /// grants a "Sanctified Strike" card to the caster's hand (Game1.ApplyGrantedCards), the
+        /// first and only time this fires while the buff is still active. Both halves are
+        /// consumed together - set back to false - the instant that melee hit lands, regardless
+        /// of whether anything else on this same StatusEffect (e.g. StrengthBonus) is still
+        /// active afterward. False (the default) = no empowerment active.
+        /// </summary>
+        public bool EmpowersNextMeleeAttack;
+        public int NextMeleeAttackBonusDamage;
+        public float NextMeleeAttackBonusIntDivisor;
     }
 }

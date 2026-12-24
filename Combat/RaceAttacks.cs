@@ -23,21 +23,21 @@ namespace SagesOfOzvaram.Combat
                 critChance: 0.01f, critMultiplier: 3f,
                 knockbackBase: 1, knockbackDamagePerTile: 5,
                 canInflictKnockdown: true, knockdownChanceIfStrongerStr: 0.80f, knockdownChanceOtherwise: 0.02f,
-                knockdownStandUpApCost: 1) },
+                knockdownStandUpApCost: 1) { AttackType = AttackType.Melee } },
 
             [Race.Lethios] = new List<Move> { new Move(
                 "Bite", "A vicious, hard-to-land bite - but when it connects, it's devastating and draws heavy blood.",
                 apCost: 1, mpCost: 0, range: 1,
                 baseAccuracy: 0.40f, baseDamage: 12, damageType: DamageType.Sharp, strengthDivisor: 2f,
                 critChance: 0.25f, critMultiplier: 3f,
-                inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Moderate) },
+                inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Moderate) { AttackType = AttackType.Melee } },
 
             [Race.Vectium] = new List<Move> { new Move(
                 "Swipe", "A precise claw strike - far more reliable than a bite and quicker to find a vital spot, though it draws less blood.",
                 apCost: 1, mpCost: 0, range: 1,
                 baseAccuracy: 0.80f, baseDamage: 3, damageType: DamageType.Sharp, strengthDivisor: 1.5f,
                 critChance: 0.40f, critMultiplier: 3f,
-                inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Minor) },
+                inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Minor) { AttackType = AttackType.Melee } },
 
             // Summoned-creature races (not playable heroes) get their attack list the same way -
             // via their race's innate moves - since summons don't have cards/weapons of their
@@ -56,16 +56,16 @@ namespace SagesOfOzvaram.Combat
                 new Move("Claw Crush", "A crushing clawed strike aimed to wound.",
                     apCost: 1, mpCost: 0, range: 1,
                     baseAccuracy: 0.90f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 1f,
-                    inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.15f),
+                    inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Weak, statusEffectChance: 0.15f) { AttackType = AttackType.Melee },
                 new Move("Leap", "Wings hidden along its back unfurl - not for flight, just for distance - as it pounces toward its mark.",
                     apCost: 2, mpCost: 3, range: 3,
-                    baseAccuracy: 1f, baseDamage: 0, isLeap: true),
+                    baseAccuracy: 1f, baseDamage: 0, isLeap: true) { AttackType = AttackType.Melee },
             },
 
             [Race.DuskRoachlinPriest] = new List<Move> { new Move(
                 "Shadow Weave", "Weaves a strand of dark magic into the target from range.",
                 apCost: 1, mpCost: 0, range: 3,
-                baseAccuracy: 0.75f, baseDamage: 3, damageType: DamageType.Magical, intelligenceDivisor: 3.5f) },
+                baseAccuracy: 0.75f, baseDamage: 3, damageType: DamageType.Magical, intelligenceDivisor: 3.5f) { AttackType = AttackType.Ranged } },
 
             // Consume moved to Combat.AbilityCatalog (on request): it was originally an innate
             // Move here, but since it only ever does anything while standing on a grass tile,
@@ -76,7 +76,7 @@ namespace SagesOfOzvaram.Combat
             {
                 new Move("Nudge", "A harmless little bump - this creature isn't built to fight.",
                     apCost: 1, mpCost: 0, range: 1,
-                    baseAccuracy: 0.90f, baseDamage: 0, damageType: DamageType.Blunt),
+                    baseAccuracy: 0.90f, baseDamage: 0, damageType: DamageType.Blunt) { AttackType = AttackType.Melee },
             },
 
             // 1:1 STR scaling, on request: each of these beasts' main attack is now baseDamage 0,
@@ -91,40 +91,40 @@ namespace SagesOfOzvaram.Combat
             [Race.Bearat] = new List<Move> { new Move(
                 "Maul", "A heavy, clubbing swipe from a thick-hided brute.",
                 apCost: 1, mpCost: 0, range: 1,
-                baseAccuracy: 0.75f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f) },
+                baseAccuracy: 0.75f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f) { AttackType = AttackType.Melee } },
 
             [Race.MirebackSlogger] = new List<Move> { new Move(
                 "Shove", "Puts its full armored weight behind a crushing push.",
                 apCost: 1, mpCost: 0, range: 1,
                 baseAccuracy: 0.70f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f,
-                knockbackBase: 1, knockbackDamagePerTile: 3) },
+                knockbackBase: 1, knockbackDamagePerTile: 3) { AttackType = AttackType.Melee } },
 
             [Race.LanternmothCinderwing] = new List<Move> { new Move(
                 "Cinder Dust", "Scatters a glowing, faintly searing dust at range.",
                 apCost: 1, mpCost: 0, range: 3,
-                baseAccuracy: 0.80f, baseDamage: 2, damageType: DamageType.Magical, intelligenceDivisor: 3.2f) },
+                baseAccuracy: 0.80f, baseDamage: 2, damageType: DamageType.Magical, intelligenceDivisor: 3.2f) { AttackType = AttackType.Ranged } },
 
             [Race.Brambleboar] = new List<Move> { new Move(
                 "Gore", "A thorn-backed charge that tears flesh and leaves it bleeding.",
                 apCost: 1, mpCost: 0, range: 1,
                 baseAccuracy: 0.75f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 1f,
-                inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Minor, statusEffectChance: 0.35f) },
+                inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Minor, statusEffectChance: 0.35f) { AttackType = AttackType.Melee } },
 
             [Race.SiltfinMawpike] = new List<Move> { new Move(
                 "Snap Bite", "A fast, jagged-jawed bite from the shallows.",
                 apCost: 1, mpCost: 0, range: 1,
-                baseAccuracy: 0.80f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 1f) },
+                baseAccuracy: 0.80f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 1f) { AttackType = AttackType.Melee } },
 
             [Race.GloamravenOssuary] = new List<Move> { new Move(
                 "Precision Strike", "A carefully placed strike aimed at a vital spot.",
                 apCost: 1, mpCost: 0, range: 1,
                 baseAccuracy: 0.85f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 1f,
-                critChance: 0.30f, critMultiplier: 3f) },
+                critChance: 0.30f, critMultiplier: 3f) { AttackType = AttackType.Melee } },
 
             [Race.RootmossStonegloom] = new List<Move> { new Move(
                 "Stone Slam", "A slow, immense blow with the weight of old stone behind it.",
                 apCost: 1, mpCost: 0, range: 1,
-                baseAccuracy: 0.70f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f) },
+                baseAccuracy: 0.70f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f) { AttackType = AttackType.Melee } },
         };
 
         /// <summary>
@@ -145,7 +145,8 @@ namespace SagesOfOzvaram.Combat
         public static readonly Move RoachlinSyphon = new Move(
             "Syphon", "A sharp proboscis, driven deep - what it drains, the Roachlin keeps.",
             apCost: 1, mpCost: 2, range: 1,
-            baseAccuracy: 1f, baseDamage: 5, damageType: DamageType.Sharp, strengthDivisor: 5f);
+            baseAccuracy: 1f, baseDamage: 5, damageType: DamageType.Sharp, strengthDivisor: 5f)
+        { AttackType = AttackType.Melee };
 
         public static List<Move> GetInnateMoves(Race race) => InnateMoves[race];
     }

@@ -258,7 +258,8 @@ namespace SagesOfOzvaram.Combat
 
             bool hasStatBuff = move.StrengthBuff > 0 || move.AccuracyBuff > 0 || move.DefenseBuff > 0
                 || move.ResistanceBuff > 0 || move.IntelligenceBuff > 0 || move.InvisibilityRevealRange > 0
-                || move.SilhouetteExtraRangeOverride > 0 || move.GrantsGuaranteedNextAttack;
+                || move.SilhouetteExtraRangeOverride > 0 || move.GrantsGuaranteedNextAttack
+                || move.EmpowersNextMeleeAttack;
             string buffName = move.InflictsStatusEffect ?? move.Name;
             var healedTargets = new List<BaseUnit>();
             var curedTargets = new List<BaseUnit>();
@@ -279,6 +280,9 @@ namespace SagesOfOzvaram.Combat
                         InvisibilityRevealRange = move.InvisibilityRevealRange,
                         SilhouetteExtraRangeOverride = move.SilhouetteExtraRangeOverride,
                         GuaranteesNextAttackCritAndHit = move.GrantsGuaranteedNextAttack,
+                        EmpowersNextMeleeAttack = move.EmpowersNextMeleeAttack,
+                        NextMeleeAttackBonusDamage = move.NextMeleeAttackBonusDamage,
+                        NextMeleeAttackBonusIntDivisor = move.NextMeleeAttackBonusIntDivisor,
                     });
                 }
                 if (move.GrantedAP > 0)

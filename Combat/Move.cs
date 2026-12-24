@@ -150,6 +150,30 @@ namespace SagesOfOzvaram.Combat
         public int AggroReduction { get; init; }
 
         /// <summary>
+        /// How much this move raises a single enemy/neutral target's aggro toward the caster
+        /// (e.g. Taunt, 7) - the generating-side mirror of AggroReduction. 0 = not an
+        /// aggro-generation move. Cast through Game1.CastAggroGeneration; unlike AggroReduction,
+        /// always succeeds even at 0 existing aggro - on request ("function similarly to Clear
+        /// Mind, but generate aggression"), a taunt is precisely for demanding attention from a
+        /// target with little or none yet, so there's nothing to "fail" the way calming an
+        /// already-calm target does.
+        /// </summary>
+        public int AggroGeneration { get; init; }
+
+        /// <summary>True for a single-target "demand this enemy/neutral unit's attention" move (see AggroGeneration).</summary>
+        public bool IsAggroGeneration => AggroGeneration > 0;
+
+        /// <summary>
+        /// Body Guard, on request: a single-target cast on an ally or neutral unit within Range
+        /// that links caster and target as guard/ward (StatusEffect.BodyGuardTarget/BodyGuardedBy)
+        /// rather than dealing damage or granting a plain buff - its own dispatch shape, cast
+        /// through Game1.CastBodyGuard/ExecuteBodyGuard. See Game1's Body Guard region for the
+        /// three reactive rules this actually enforces (stay adjacent/warn-and-end, intercept an
+        /// approaching enemy, swap places or intercept a ranged hit).
+        /// </summary>
+        public bool IsBodyGuard { get; init; }
+
+        /// <summary>
         /// A single-target cleanse (e.g. Minor Cleanse): removes ONE affliction of the caster's
         /// choice from a unit within Range, costing MPCost plus that affliction's own cleanse cost
         /// (Combat.Afflictions.CleanseCost). Cast through Game1.CastCleanse.
@@ -230,6 +254,53 @@ namespace SagesOfOzvaram.Combat
         public float HealAuraIntDivisor { get; init; }
         public int HealAuraUpkeepMP { get; init; }
         public bool IsHealAura => HealAuraRadius > 0;
+
+        /// <summary>
+        /// Sanctified Prelude, on request: true = casting this move (a self-buff) also empowers
+        /// the caster's NEXT MELEE attack to land (the landing move's own AttackType == Melee -
+        /// NOT a range check, see AttackType's own doc comment for why) with
+        /// NextMeleeAttackBonusDamage flat bonus LIGHT damage (scaled by
+        /// NextMeleeAttackBonusIntDivisor), AND grants a Sanctified Strike card straight to the
+        /// caster's hand the instant that hit lands - see StatusEffect.EmpowersNextMeleeAttack and
+        /// Combat.AttackResolver.ResolveAgainst for where this is actually consumed. Both halves
+        /// fire together and only once per cast ("should only be placed in the caster's hand ONCE
+        /// while the buff lasts") - a second landed melee hit before the buff's own duration runs
+        /// out does neither again. Any other buff riding along on the same StatusEffect (e.g.
+        /// StrengthBuff) is independent and keeps ticking for its own full duration regardless.
+        /// </summary>
+        public bool EmpowersNextMeleeAttack { get; init; }
+
+        /// <summary>Flat bonus LIGHT damage on the next melee hit EmpowersNextMeleeAttack grants - see that field's own doc comment.</summary>
+        public int NextMeleeAttackBonusDamage { get; init; }
+
+        /// <summary>With EmpowersNextMeleeAttack: that bonus LIGHT damage is raised by INT / this divisor (0 = no INT scaling).</summary>
+        public float NextMeleeAttackBonusIntDivisor { get; init; }
+
+        /// <summary>
+        /// Melee or Ranged, on request ("Attacks themselves should have the type 'Melee' or
+        /// 'Ranged'") - an explicit classification, NOT inferred from Range (see AttackType's own
+        /// doc comment for why that would be wrong: the Cleric's own Mace Bash is Melee at an
+        /// effective range of 2, Sword Pierce is Melee at a base Range of 2, Throw Dagger is
+        /// Ranged despite sharing a weapon with the Melee Stab). Defaults to Melee (the enum's
+        /// own 0 value) for every move that's never actually an attack (self/ally buffs, heals,
+        /// utility) - harmless, since AttackResolver.ResolveAgainst only ever reads this on a
+        /// move that just landed a real hit.
+        /// </summary>
+        public AttackType AttackType { get; init; }
+
+        /// <summary>
+        /// Sunflare Blessing (Sunflare Touch), on request: &gt;0 = this move's buff raises the
+        /// target's own damage DEALT of DamageType.Fire by this fraction (0.2 = +20%) while
+        /// active - see StatusEffect.DamageTypeDealtModifiers, applied in
+        /// AttackResolver.ResolveAgainst to the BUFFED unit's own hits, not the caster's.
+        /// </summary>
+        public float FireDamageDealtBonusPercent { get; init; }
+
+        /// <summary>With the same buff: lowers the target's own damage TAKEN of DamageType.Frost by this fraction (0.3 = -30%) - see StatusEffect.DamageTypeTakenModifiers, the existing mechanism Wet's own Fire/Electric modifiers already use.</summary>
+        public float FrostDamageTakenReductionPercent { get; init; }
+
+        /// <summary>With the same buff: true = the target can't be inflicted with Frostbite at any severity, or with Ice Nova (Frost Nova's own affliction), while active - "impossible for that target to get frozen" read as every frost-elemental affliction in the game, not just Frostbite. See StatusEffect.BlocksFamilies/BaseUnit.IsFamilyBlocked, the existing mechanism Wet already uses to block Burning.</summary>
+        public bool GrantsFreezeImmunity { get; init; }
 
         /// <summary>The aura's per-turn heal for `caster`: HealAuraBase + INT / HealAuraIntDivisor.</summary>
         public int GetHealAuraAmount(BaseUnit caster) =>
@@ -567,11 +638,15 @@ namespace SagesOfOzvaram.Combat
               HitCountMin = HitCountMin, HitCountMax = HitCountMax, PerHitDamageVariance = PerHitDamageVariance,
               MisfireChance = MisfireChance, MisfireRadius = MisfireRadius,
               AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale,
-              HealType = HealType, AggroReduction = AggroReduction, IsCleanse = IsCleanse, TargetedBuff = TargetedBuff,
+              HealType = HealType, AggroReduction = AggroReduction, AggroGeneration = AggroGeneration, IsCleanse = IsCleanse, TargetedBuff = TargetedBuff,
               RevealRadius = RevealRadius, RevealTurns = RevealTurns, LightBeamTurns = LightBeamTurns,
               HealIntelligenceDivisor = HealIntelligenceDivisor, PullsToCaster = PullsToCaster, IncludesCaster = IncludesCaster,
               DamageByTargetAggro = DamageByTargetAggro, AggroDamagePercentPerInt = AggroDamagePercentPerInt,
-              HealAuraRadius = HealAuraRadius, HealAuraBase = HealAuraBase, HealAuraIntDivisor = HealAuraIntDivisor, HealAuraUpkeepMP = HealAuraUpkeepMP };
+              HealAuraRadius = HealAuraRadius, HealAuraBase = HealAuraBase, HealAuraIntDivisor = HealAuraIntDivisor, HealAuraUpkeepMP = HealAuraUpkeepMP,
+              EmpowersNextMeleeAttack = EmpowersNextMeleeAttack, NextMeleeAttackBonusDamage = NextMeleeAttackBonusDamage, NextMeleeAttackBonusIntDivisor = NextMeleeAttackBonusIntDivisor,
+              AttackType = AttackType,
+              FireDamageDealtBonusPercent = FireDamageDealtBonusPercent, FrostDamageTakenReductionPercent = FrostDamageTakenReductionPercent, GrantsFreezeImmunity = GrantsFreezeImmunity,
+              IsBodyGuard = IsBodyGuard };
         }
 
         /// <summary>

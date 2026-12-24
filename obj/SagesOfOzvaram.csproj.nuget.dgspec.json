@@ -1,20 +1,20 @@
 {
   "format": 1,
   "restore": {
-    "/home/zog/Desktop/Work/Games/Sages of Ozvaram/files/SagesOfOzvaram/SagesOfOzvaram.csproj": {}
+    "C:\\Users\\ebm22\\Desktop\\SagesOfOzvaram\\SagesOfOzvaram\\SagesOfOzvaram.csproj": {}
   },
   "projects": {
-    "/home/zog/Desktop/Work/Games/Sages of Ozvaram/files/SagesOfOzvaram/SagesOfOzvaram.csproj": {
+    "C:\\Users\\ebm22\\Desktop\\SagesOfOzvaram\\SagesOfOzvaram\\SagesOfOzvaram.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "/home/zog/Desktop/Work/Games/Sages of Ozvaram/files/SagesOfOzvaram/SagesOfOzvaram.csproj",
+        "projectUniqueName": "C:\\Users\\ebm22\\Desktop\\SagesOfOzvaram\\SagesOfOzvaram\\SagesOfOzvaram.csproj",
         "projectName": "SagesOfOzvaram",
-        "projectPath": "/home/zog/Desktop/Work/Games/Sages of Ozvaram/files/SagesOfOzvaram/SagesOfOzvaram.csproj",
-        "packagesPath": "/home/zog/.nuget/packages/",
-        "outputPath": "/home/zog/Desktop/Work/Games/Sages of Ozvaram/files/SagesOfOzvaram/obj/",
+        "projectPath": "C:\\Users\\ebm22\\Desktop\\SagesOfOzvaram\\SagesOfOzvaram\\SagesOfOzvaram.csproj",
+        "packagesPath": "C:\\Users\\ebm22\\.nuget\\packages\\",
+        "outputPath": "C:\\Users\\ebm22\\Desktop\\SagesOfOzvaram\\SagesOfOzvaram\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
-          "/home/zog/.nuget/NuGet/NuGet.Config"
+          "C:\\Users\\ebm22\\AppData\\Roaming\\NuGet\\NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net8.0"
@@ -24,7 +24,6 @@
         },
         "frameworks": {
           "net8.0": {
-            "framework": "net8.0",
             "targetAlias": "net8.0",
             "projectReferences": {}
           }
@@ -38,12 +37,10 @@
           "enableAudit": "true",
           "auditLevel": "low",
           "auditMode": "direct"
-        },
-        "SdkAnalysisLevel": "10.0.400"
+        }
       },
       "frameworks": {
         "net8.0": {
-          "framework": "net8.0",
           "targetAlias": "net8.0",
           "dependencies": {
             "MonoGame.Content.Builder.Task": {
@@ -66,26 +63,12 @@
           ],
           "assetTargetFallback": true,
           "warn": true,
-          "downloadDependencies": [
-            {
-              "name": "Microsoft.AspNetCore.App.Ref",
-              "version": "[8.0.34, 8.0.34]"
-            },
-            {
-              "name": "Microsoft.NETCore.App.Host.linux-x64",
-              "version": "[8.0.34, 8.0.34]"
-            },
-            {
-              "name": "Microsoft.NETCore.App.Ref",
-              "version": "[8.0.34, 8.0.34]"
-            }
-          ],
           "frameworkReferences": {
             "Microsoft.NETCore.App": {
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "/home/zog/.dotnet/sdk/10.0.405/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.425/PortableRuntimeIdentifierGraph.json"
         }
       }
     }

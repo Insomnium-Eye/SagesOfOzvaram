@@ -54,6 +54,12 @@ namespace SagesOfOzvaram.Combat
         /// <summary>Same as Mitigation, but for a specialist's separate flat bonus-damage hit (e.g. the Cleric's Mace +3 Light) if this move/weapon pairing grants one - null if it doesn't, same as Mitigation if it missed makes no sense to check (a specialist bonus hit never misses on its own, it rides along with the main hit already landing).</summary>
         public DamageMitigationBreakdown BonusMitigation { get; set; }
 
+        /// <summary>Same as BonusMitigation, but for Sanctified Prelude's own bonus LIGHT hit (StatusEffect.EmpowersNextMeleeAttack) - null unless that buff actually fired on this exact hit.</summary>
+        public DamageMitigationBreakdown PreludeBonusMitigation { get; set; }
+
+        /// <summary>The SpellCard Sanctified Prelude's empowerment grants to the attacker's hand the moment it fires on this hit (see PreludeBonusMitigation) - null unless that just happened. Game1.ApplyGrantedCards reads this after AttackResolver.Resolve returns and adds it to the attacker's own class hand - AttackResolver itself has no hand/deck state to touch directly.</summary>
+        public SpellCard GrantedCard { get; set; }
+
         /// <summary>The move's own second damage component (Move.SecondaryBaseDamage, e.g. Ice Spike's Sharp), if it has one.</summary>
         public DamageMitigationBreakdown SecondaryMitigation { get; set; }
 
@@ -120,7 +126,16 @@ namespace SagesOfOzvaram.Combat
             else if (move.HitsRadius > 0)
                 targets = GetRadiusTargets(attacker, primaryTarget, move, grid, unitsSnapshot);
             else
+            {
+                // Body Guard, on request: a plain single-target hit aimed at a guarded unit is
+                // intercepted by its guard instead - scoped to this one plain shape (not
+                // HitsCone/HitsAllAdjacent/HitsRadius*/HitsLine/IsMultiShot), since the request
+                // describes a single focused attack and a single traveling projectile, not an
+                // AoE blast catching the ward incidentally.
+                if (primaryTarget != null)
+                    primaryTarget = ResolveBodyGuardIntercept(primaryTarget, attacker, grid, map, unitsSnapshot);
                 targets = primaryTarget != null ? new List<BaseUnit> { primaryTarget } : new List<BaseUnit>();
+            }
 
             var outcomes = new List<AttackOutcome>();
             if (move.IsMultiHit && targets.Count == 1)
@@ -139,6 +154,54 @@ namespace SagesOfOzvaram.Combat
                 attacker.RemoveFromInventory(sourceWeapon);
 
             return outcomes;
+        }
+
+        /// <summary>
+        /// Body Guard, on request: if `target` currently has a living guard
+        /// (StatusEffect.BodyGuardedBy), the guard intercepts a single-target hit aimed at its
+        /// ward instead of letting it land - swapping places with the ward outright if
+        /// `attacker` is already adjacent ("when that unit is attacked [in melee], the warrior
+        /// will SWAP PLACES with the guarded unit, and take the damage instead"), or stepping
+        /// into the tile between attacker and ward otherwise ("the warrior will INTERCEPT the
+        /// projectile, moving to the tile adjacent to the guarded unit, where the projectile is
+        /// traveling"). Both are instant position swaps/snaps, not a real walk (no AP, no
+        /// Pathfinder route, no UnitMovement.Enter on the tiles in between) - a reflexive block,
+        /// not a deliberate move. Returns the guard as the new target if it intercepted,
+        /// otherwise `target` unchanged (no living guard, or - ranged case only - nowhere free
+        /// to step into, in which case the hit lands on the ward after all).
+        /// </summary>
+        private static BaseUnit ResolveBodyGuardIntercept(BaseUnit target, BaseUnit attacker, HexGrid grid, Map map, IList<BaseUnit> allUnits)
+        {
+            var guardEffect = target.StatusEffects.FirstOrDefault(e => e.BodyGuardedBy != null && e.BodyGuardedBy.IsAlive);
+            var guard = guardEffect?.BodyGuardedBy;
+            if (guard == null || guard == attacker)
+                return target;
+
+            var attackerHex = grid.WorldToHex(attacker.Position);
+            var targetHex = grid.WorldToHex(target.Position);
+
+            if (grid.GetDistance(attackerHex.col, attackerHex.row, targetHex.col, targetHex.row) <= 1)
+            {
+                var targetPos = target.Position;
+                target.Position = guard.Position;
+                guard.Position = targetPos;
+                return guard;
+            }
+
+            var guardHex = grid.WorldToHex(guard.Position);
+            var interceptDirection = grid.GetDirectionTo(targetHex.col, targetHex.row, attackerHex.col, attackerHex.row);
+            var interceptHex = grid.GetNeighborCoords(targetHex.col, targetHex.row, interceptDirection);
+            if (interceptHex == guardHex)
+                return guard; // already standing right where it would step
+
+            var occupied = allUnits.Where(u => u.IsAlive && u != guard).Select(u => grid.WorldToHex(u.Position)).ToHashSet();
+            if (grid.IsInBounds(interceptHex.col, interceptHex.row) && Pathfinder.IsPassable(grid, map, interceptHex.col, interceptHex.row, occupied))
+            {
+                guard.Position = grid.HexToWorld(interceptHex.col, interceptHex.row);
+                return guard;
+            }
+
+            return target;
         }
 
         /// <summary>
@@ -431,6 +494,21 @@ namespace SagesOfOzvaram.Combat
                 damage = (int)Math.Round(damage * move.CritMultiplier);
             if (damageMultiplier != 1f)
                 damage = Math.Max(1, (int)Math.Round(damage * damageMultiplier));
+
+            // Sunflare Blessing (and anything similar in future): a per-DamageType dealt bonus on
+            // the ATTACKER's own buffs (e.g. +Fire%), the dealing-side mirror of
+            // StatusEffect.DamageTypeTakenModifiers - applied to the main hit before the
+            // target's own TakeDamage, so DEF/RES/vulnerabilities on the target side still apply
+            // normally on top. Several such buffs multiply together.
+            float dealtMultiplier = 1f;
+            foreach (var effect in attacker.StatusEffects)
+            {
+                if (effect.DamageTypeDealtModifiers != null && effect.DamageTypeDealtModifiers.TryGetValue(move.DamageType, out float dealtModifier))
+                    dealtMultiplier *= 1f + dealtModifier;
+            }
+            if (dealtMultiplier != 1f)
+                damage = Math.Max(1, (int)Math.Round(damage * dealtMultiplier));
+
             outcome.Damage = damage;
             outcome.DamageCalc = damageCalc;
 
@@ -484,6 +562,30 @@ namespace SagesOfOzvaram.Combat
                 {
                     outcome.SecondaryMitigation = target.TakeDamage(secondary, move.SecondaryDamageType, attacker);
                     outcome.Damage += secondary;
+                }
+            }
+
+            // Sanctified Prelude, on request: the caster's NEXT MELEE attack to land (move.
+            // AttackType == Melee - NOT a range check; "Melee hits aren't necessarily 1 or less
+            // in range... Attacks themselves should have the type 'Melee' or 'Ranged'" - see
+            // AttackType's own doc comment for why range alone would be wrong here, e.g. the
+            // Cleric's own Mace Bash) gets a bonus flat LIGHT hit (mitigated separately, same
+            // shape as a specialist's own bonus hit above) AND grants a Sanctified Strike card to
+            // the caster's hand (outcome.GrantedCard - Game1.ApplyGrantedCards does the actual
+            // grant, AttackResolver itself has no hand/deck state to touch). Both consumed
+            // together, the instant this fires, so a second melee hit before the buff's own
+            // duration runs out does neither again.
+            if (move.AttackType == AttackType.Melee)
+            {
+                var prelude = attacker.StatusEffects.FirstOrDefault(e => e.EmpowersNextMeleeAttack);
+                if (prelude != null)
+                {
+                    int preludeBonus = prelude.NextMeleeAttackBonusDamage
+                        + (prelude.NextMeleeAttackBonusIntDivisor > 0f ? (int)(attacker.EffectiveIntelligence / prelude.NextMeleeAttackBonusIntDivisor) : 0);
+                    outcome.PreludeBonusMitigation = target.TakeDamage(preludeBonus, DamageType.Light, attacker);
+                    outcome.Damage += preludeBonus;
+                    outcome.GrantedCard = SpellCatalog.SanctifiedStrike;
+                    prelude.EmpowersNextMeleeAttack = false;
                 }
             }
 

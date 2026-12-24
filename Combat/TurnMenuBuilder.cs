@@ -25,9 +25,10 @@ namespace SagesOfOzvaram.Combat
     public static class TurnMenuBuilder
     {
         public static List<TurnMenuOption> Build(BaseUnit unit, GameMode mode, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, IEnumerable<DroppedItem> droppedItems, bool isStandingOnGrass = false,
-            bool aggroLocked = false)
+            IReadOnlyList<BaseUnit> forcedTargets = null)
         {
             var options = new List<TurnMenuOption>();
+            bool aggroLocked = forcedTargets != null && forcedTargets.Count > 0;
 
             // Pinning: on request, the ENTIRE turn menu collapses while active - nothing else
             // (not even View Map) is reachable, since the Roachlin is fully committed to its
@@ -85,8 +86,15 @@ namespace SagesOfOzvaram.Combat
             // own ability) is only ever actually grantable while true - see AbilityCatalog.ConsumeGrass.
             bool hasAffordableAbility = AbilityCatalog.GetAbilitiesFor(unit, isStandingOnGrass)
                 .Any(ability => unit.GetEffectiveAPCost(ability, null) <= unit.CurrentAP && ability.MPCost <= unit.CurrentMP);
-            // Aggro lock (Game1.AggroLock.cs): a fixated unit may only attack its target or move
-            // toward it - no Abilities, Items, Pick Up or Guard (plain End only).
+            // Aggro lock (Game1.AggroLock.cs/ENRAGED): a fixated unit may only attack its target,
+            // move toward it, or buff/heal ITSELF - no Abilities or Pick Up (neither is a
+            // self-buff/heal, so both stay cut on request), no Guard (plain End only, and - on a
+            // follow-up request - not even that while it still has some way to act on its
+            // fixation, see the End/Guard block below). Items stays available despite the lock:
+            // every item action (Equip/Unequip/Use a consumable) only ever affects the unit's
+            // own inventory/HP/MP/AP, never another unit, so it already satisfies "can buff/heal
+            // itself, but not target other units" by construction - on request, "they CAN...
+            // buff themselves with potions, etc."
             if (hasAffordableAbility && !aggroLocked)
                 options.Add(new TurnMenuOption { Id = "Abilities", Label = unit.IsSilenced ? "Abilities (Silenced)" : "Abilities" });
 
@@ -94,7 +102,7 @@ namespace SagesOfOzvaram.Combat
             // Inventory, a consumable (e.g. a potion from Conjure Potions), or (once it exists)
             // a piece of Equipment. See Game1.OpenItemsMenu for where these get combined into
             // one list.
-            if ((unit.Inventory.Count > 0 || unit.Consumables.Count > 0) && !aggroLocked)
+            if (unit.Inventory.Count > 0 || unit.Consumables.Count > 0)
                 options.Add(new TurnMenuOption { Id = "Items", Label = "Items" });
 
             // Actions: our first one is "Pick Up" - shown once a dropped item (e.g. Meat from a
@@ -122,7 +130,23 @@ namespace SagesOfOzvaram.Combat
             // Game1.ConfirmTurnMenuSelection's matching check - actually behaves as) plain "End"
             // for a Knocked Down unit instead.
             bool canGuard = !unit.IsKnockedDown && unit.CurrentAP >= unit.GuardAPCost && !aggroLocked;
-            options.Add(new TurnMenuOption { Id = "End", Label = canGuard ? "Guard" : "End" });
+
+            // Aggro lock (ENRAGED), on request: "I noticed 'End' is available when Enraged. This
+            // should not be available... They cannot end, guard, or target other units." While
+            // fixated, End (and therefore Guard, which is just End with a stance attached) is
+            // withheld entirely as long as the unit still has some way to act on its fixation
+            // this turn - an affordable attack that actually reaches a forced target right now,
+            // or at least one step it could take that gets it closer to one. Only once NEITHER
+            // is true does End reappear
+            // (always plain, never Guard - canGuard above is already forced false while
+            // aggroLocked) as a last-resort fallback, mirroring the same "sits tight" outcome the
+            // AI side of aggro lock already accepts when its forced target can't be reached or
+            // attacked (Game1.AggroLock.cs) - a human player needs an explicit menu option for
+            // that same outcome instead of it just happening automatically.
+            bool mustKeepActingOnAggro = aggroLocked
+                && (CanReachForcedTarget(unit, grid, forcedTargets) || CanStepTowardForced(unit, grid, map, allUnits, forcedTargets));
+            if (!mustKeepActingOnAggro)
+                options.Add(new TurnMenuOption { Id = "End", Label = canGuard ? "Guard" : "End" });
 
             // Move: while Knocked Down this slot is "Stand Up" instead (standing up is itself
             // the fix for not being able to move, regardless of Speed/PreventsMovement below).
@@ -151,6 +175,51 @@ namespace SagesOfOzvaram.Combat
             options.Add(new TurnMenuOption { Id = "ViewMap", Label = "View Map" });
 
             return options;
+        }
+
+        /// <summary>
+        /// Whether `unit` has at least one adjacent, passable, unoccupied tile that's strictly
+        /// closer to the nearest of `forcedTargets` than its current position - the same shape
+        /// Game1.AggroLock.cs's own IsMoveTowardForced/DistanceToNearest use, duplicated here
+        /// (TurnMenuBuilder is static and outside Game1) just for the End/Guard gate above. Not
+        /// meant to be as exhaustive as the real movement handler's own Pathfinder.GetReachableTiles
+        /// check (which can cross several tiles per AP and is the actual authority once "Move" is
+        /// actually selected) - this only needs to answer "is taking a first step even possible,"
+        /// so one hex of lookahead is enough.
+        /// </summary>
+        /// <summary>
+        /// Whether `unit` can currently afford a move whose range actually reaches at least one
+        /// of `forcedTargets` right now - a more precise signal than "has SOME affordable attack"
+        /// for the End/Guard gate above, since a unit could easily have an affordable move that
+        /// simply doesn't reach its forced target yet (still needs to close the distance first).
+        /// </summary>
+        private static bool CanReachForcedTarget(BaseUnit unit, HexGrid grid, IReadOnlyList<BaseUnit> forcedTargets)
+        {
+            var unitHex = grid.WorldToHex(unit.Position);
+            return unit.AvailableMovesWithSource.Any(entry =>
+                unit.GetEffectiveAPCost(entry.Move, entry.SourceWeapon) <= unit.CurrentAP
+                && forcedTargets.Any(t => grid.GetDistance(unitHex.col, unitHex.row, grid.WorldToHex(t.Position).col, grid.WorldToHex(t.Position).row)
+                    <= entry.Move.GetEffectiveRange(unit, entry.SourceWeapon)));
+        }
+
+        private static bool CanStepTowardForced(BaseUnit unit, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, IReadOnlyList<BaseUnit> forcedTargets)
+        {
+            if (unit.CurrentAP <= 0 || unit.Speed <= 1 || unit.StatusEffects.Any(e => e.PreventsMovement))
+                return false;
+
+            var start = grid.WorldToHex(unit.Position);
+            int DistanceToNearestForced((int col, int row) hex) =>
+                forcedTargets.Min(t =>
+                {
+                    var th = grid.WorldToHex(t.Position);
+                    return grid.GetDistance(hex.col, hex.row, th.col, th.row);
+                });
+
+            var occupied = allUnits.Where(u => u != unit).Select(u => grid.WorldToHex(u.Position)).ToHashSet();
+            int startDistance = DistanceToNearestForced(start);
+            return grid.GetNeighbors(start.col, start.row)
+                .Where(hex => Pathfinder.IsPassable(grid, map, hex.col, hex.row, occupied))
+                .Any(hex => DistanceToNearestForced(hex) < startDistance);
         }
     }
 }
