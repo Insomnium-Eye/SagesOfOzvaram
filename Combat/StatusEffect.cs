@@ -565,6 +565,15 @@ namespace SagesOfOzvaram.Combat
         /// <summary>The "Body Guarded by {guard}" effect's own side of the link - the unit currently guarding the unit this effect is attached to. The mirror of BodyGuardTarget, living on the WARD's own StatusEffect instead of the guard's. Unused by every other effect.</summary>
         public BaseUnit BodyGuardedBy;
 
+        /// <summary>
+        /// Rage, reworked on request: while this effect is active, every hit the bearer takes
+        /// (BaseUnit.TakeDamage only - a damage-over-time tick via ApplyTrueDamage isn't "getting
+        /// hit") adds directly to THIS SAME effect's own StrengthBonus, scaled to how much of its
+        /// max HP that one hit cost - so the bonus fades with Rage's own duration like any other
+        /// buff, rather than living in a separate always-on effect. Unused by every other effect.
+        /// </summary>
+        public bool GainsStrengthFromDamageTaken;
+
         /// <summary>True = while active, the affected unit's turn menu is replaced entirely by just EndEffectLabel (if affordable/allowed) plus End Turn - see BaseUnit.GetRestrictingEffect/TryEndRestrictingEffect.</summary>
         public bool RestrictsActions;
         public string EndEffectLabel;

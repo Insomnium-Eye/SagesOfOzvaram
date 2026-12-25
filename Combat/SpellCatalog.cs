@@ -646,13 +646,26 @@ namespace SagesOfOzvaram.Combat
             { IsBodyGuard = true },
             "imgs/Cards/Spells/Bodyguard_CardArt");
 
+        /// <summary>
+        /// Reworked on request: "It should not provide stat changes to the caster, but it should
+        /// add the 'Rage' buff to the caster, which increases the caster's STR every time it gets
+        /// hit, for every % of MAX HP the caster loses." Previously granted no numeric bonus of
+        /// its own at all ("Enraged" had no InflictsStatusEffect case, matching every other
+        /// fluff-only card found this session), so this isn't a nerf of a working effect - the
+        /// old flat +2 damage/+2 DEF-per-hit never actually applied either. Renamed its own
+        /// status name from "Enraged" to "Rage" (the user's own name for the buff, and distinct
+        /// from the unrelated "ENRAGED towards X" Forced Targeting indicator). +1 STR per 5% max
+        /// HP lost per hit (rounded) is a judgment call - see Move.GrantsRageOnHit/
+        /// StatusEffect.GainsStrengthFromDamageTaken/BaseUnit.TakeDamage.
+        /// </summary>
         public static readonly SpellCard Rage = new SpellCard(
             "Rage",
-            "For 3 turns, every hit you take grants +2 damage and +2 DEF, stacking for the rest of the fight.",
+            "For 3 turns, gain the Rage buff: every hit you take raises your STR, scaled to how much of your max HP it cost you.",
             HeroClass.Warrior,
             new Move("Rage", "Let every wound feed your fury instead of slowing you down.",
                 apCost: 1, mpCost: 3, range: 0, baseAccuracy: 1f, baseDamage: 0,
-                inflictsStatusEffect: "Enraged", statusDurationTurns: 3),
+                statusDurationTurns: 3)
+            { GrantsRageOnHit = true },
             "imgs/Cards/Spells/Rage_CardArt");
 
         public static readonly SpellCard MightySlash = new SpellCard(

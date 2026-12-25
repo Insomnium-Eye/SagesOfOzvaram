@@ -627,6 +627,9 @@ namespace SagesOfOzvaram
         private bool _movementModeActive = false;
         private Dictionary<(int col, int row), (int tiles, int waterTiles)> _reachableTiles = new Dictionary<(int, int), (int, int)>();
 
+        /// <summary>Body Guard, on request: the destination a Body Guard-warned move must be reconfirmed against (same tile picked again) before it actually goes through - see ConfirmBodyGuardMove. Null = no warning currently armed.</summary>
+        private (int col, int row)? _bodyGuardMoveConfirmPending;
+
         public Game1()
         {
             _graphics = new GraphicsDeviceManager(this);
@@ -3467,7 +3470,41 @@ namespace SagesOfOzvaram
             var cursorHex = _renderer.GetHexAtScreenPos(mouseState.X, mouseState.Y, viewportSize);
             _renderer.CameraPosition = _hexGrid.HexToWorld(cursorHex.col, cursorHex.row);
 
+            _bodyGuardMoveConfirmPending = null;
             _movementModeActive = true;
+        }
+
+        /// <summary>
+        /// Body Guard, on request: "When the caster selects move, then selects a tile that's not
+        /// ADJACENT to the guarded unit, do a POP UP warning the caster that moving beyond the
+        /// target's adjacent tile will break body guard." Shared by both ways the player can
+        /// move (the turn menu's own Move action, and the tile menu's "Move To Tile"). The first
+        /// attempt at a tile that would end more than 1 tile from the ward only arms a warning
+        /// pop-up instead of moving - the SAME destination has to be picked again right after to
+        /// actually go through with it (picking anything else re-arms the warning for that tile
+        /// instead of silently confirming the old one). Returns true if the move should proceed
+        /// right now - no Body Guard in effect, the destination already stays adjacent, or this
+        /// is that confirming second attempt.
+        /// </summary>
+        private bool ConfirmBodyGuardMove((int col, int row) destination)
+        {
+            var guardingEffect = _playerUnit.StatusEffects.FirstOrDefault(e => e.BodyGuardTarget != null && e.BodyGuardTarget.IsAlive);
+            if (guardingEffect == null)
+                return true;
+
+            var wardHex = _hexGrid.WorldToHex(guardingEffect.BodyGuardTarget.Position);
+            if (_hexGrid.GetDistance(destination.col, destination.row, wardHex.col, wardHex.row) <= 1)
+                return true;
+
+            if (_bodyGuardMoveConfirmPending == destination)
+            {
+                _bodyGuardMoveConfirmPending = null;
+                return true;
+            }
+
+            _bodyGuardMoveConfirmPending = destination;
+            ShowCombatMessage($"Moving there will break Body Guard with {guardingEffect.BodyGuardTarget.Name}! Confirm again to go through with it.");
+            return false;
         }
 
         /// <summary>
@@ -3540,6 +3577,9 @@ namespace SagesOfOzvaram
                 ShowFixatedRefusal("it can only move toward it (pick a highlighted tile).");
                 return;
             }
+
+            if (!ConfirmBodyGuardMove(destination))
+                return;
 
             MoveUnitTowards(_playerUnit, destination);
 
@@ -6537,13 +6577,17 @@ namespace SagesOfOzvaram
             _allyTargetModeActive = true;
         }
 
+        /// <summary>Body Guard, on request: how many turns the link lasts on its own, even if nothing else ever breaks it first.</summary>
+        private const int BodyGuardDurationTurns = 3;
+
         /// <summary>
         /// Pay AP/MP, consume the card, and link caster and target as guard/ward: the caster
         /// gets "Body Guarding {target}" (StatusEffect.BodyGuardTarget), the target gets "Body
-        /// Guarded by {caster}" (StatusEffect.BodyGuardedBy). Indefinite (TurnsRemaining -1, like
-        /// Pinning) - lasts until broken, not a turn countdown, since nothing about "stay
-        /// adjacent" is naturally turn-limited (no duration was specified). See
-        /// MoveUnitTowards' three Body Guard checks and
+        /// Guarded by {caster}" (StatusEffect.BodyGuardedBy). Lasts BodyGuardDurationTurns turns
+        /// at most, on request ("'Body Guard' should only last up to 3 turns, or when the caster
+        /// walks away") - whichever comes first, since MoveUnitTowards' own warn-and-end check
+        /// can still remove it early. See MoveUnitTowards' Body Guard checks,
+        /// ConfirmBodyGuardMove (the move-away warning pop-up), and
         /// Combat.AttackResolver.ResolveBodyGuardIntercept for what this actually enforces.
         /// </summary>
         private void ExecuteBodyGuard(BaseUnit target)
@@ -6555,14 +6599,14 @@ namespace SagesOfOzvaram
             {
                 Name = $"Body Guarding {target.Name}",
                 Type = StatusEffectType.Buff,
-                TurnsRemaining = -1,
+                TurnsRemaining = BodyGuardDurationTurns,
                 BodyGuardTarget = target,
             });
             target.ApplyStatusEffect(new StatusEffect
             {
                 Name = $"Body Guarded by {_playerUnit.Name}",
                 Type = StatusEffectType.Buff,
-                TurnsRemaining = -1,
+                TurnsRemaining = BodyGuardDurationTurns,
                 BodyGuardedBy = _playerUnit,
             });
 

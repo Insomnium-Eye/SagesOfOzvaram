@@ -71,6 +71,9 @@ namespace SagesOfOzvaram.Combat
             "Mana Burn",
             "Arcane Barrage",
             "Arcane Orb",
+            "Taunt",
+            "Bodyguard", // reported as "Body Guard" - the card's own name is "Bodyguard"
+            "Rage",
         };
     }
 }

@@ -174,6 +174,18 @@ namespace SagesOfOzvaram.Combat
         public bool IsBodyGuard { get; init; }
 
         /// <summary>
+        /// Rage, reworked on request: "it should not provide stat changes to the caster, but it
+        /// should add the 'Rage' buff to the caster, which increases the caster's STR every time
+        /// it gets hit, for every % of MAX HP the caster loses." Resolved as a plain self-utility
+        /// cast (SpellCaster.IsSelfUtility/CastSelfUtility, same shape every other self-buff
+        /// already uses) that applies a StatusEffect with no numeric bonus of its own
+        /// (StrengthBonus starts at 0) but GainsStrengthFromDamageTaken set - BaseUnit.TakeDamage
+        /// grows that same effect's own StrengthBonus in place on every hit taken while it's
+        /// active, scaled to the % of max HP that hit cost.
+        /// </summary>
+        public bool GrantsRageOnHit { get; init; }
+
+        /// <summary>
         /// A single-target cleanse (e.g. Minor Cleanse): removes ONE affliction of the caster's
         /// choice from a unit within Range, costing MPCost plus that affliction's own cleanse cost
         /// (Combat.Afflictions.CleanseCost). Cast through Game1.CastCleanse.
@@ -646,7 +658,7 @@ namespace SagesOfOzvaram.Combat
               EmpowersNextMeleeAttack = EmpowersNextMeleeAttack, NextMeleeAttackBonusDamage = NextMeleeAttackBonusDamage, NextMeleeAttackBonusIntDivisor = NextMeleeAttackBonusIntDivisor,
               AttackType = AttackType,
               FireDamageDealtBonusPercent = FireDamageDealtBonusPercent, FrostDamageTakenReductionPercent = FrostDamageTakenReductionPercent, GrantsFreezeImmunity = GrantsFreezeImmunity,
-              IsBodyGuard = IsBodyGuard };
+              IsBodyGuard = IsBodyGuard, GrantsRageOnHit = GrantsRageOnHit };
         }
 
         /// <summary>

@@ -1470,6 +1470,21 @@ namespace SagesOfOzvaram.Units
             ApplyRawDamage(breakdown.FinalDamage);
             ReactToElementalDamage(damageType);
 
+            // Rage, reworked on request ("it should add the 'Rage' buff to the caster, which
+            // increases the caster's STR every time it gets hit, for every % of MAX HP the
+            // caster loses"): judgment call on the exact scaling - +1 STR per 5% max HP lost
+            // from THIS hit, rounded to the nearest point. Stacks directly into the Rage
+            // effect's own StrengthBonus (see StatusEffect.GainsStrengthFromDamageTaken), so it
+            // fades with Rage's own remaining duration like any other buff.
+            var rageEffect = StatusEffects.FirstOrDefault(e => e.GainsStrengthFromDamageTaken);
+            if (rageEffect != null && breakdown.FinalDamage > 0 && EffectiveMaxHP > 0)
+            {
+                float percentLost = breakdown.FinalDamage / (float)EffectiveMaxHP * 100f;
+                int strGain = (int)Math.Round(percentLost / 5f);
+                if (strGain > 0)
+                    rageEffect.StrengthBonus += strGain;
+            }
+
             // A guaranteed racial reaction to being hit by a specific DamageType (e.g. Roachlin +
             // Light) - unconditional, no roll, independent of whatever InflictsStatusEffect the
             // attacking move itself carries (or doesn't).

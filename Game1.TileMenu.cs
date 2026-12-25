@@ -44,6 +44,7 @@ namespace SagesOfOzvaram
             if (!_hexGrid.IsInBounds(hex.col, hex.row))
                 return;
 
+            _bodyGuardMoveConfirmPending = null;
             _tileMenuHex = hex;
             _tileMenuIndex = 0;
             _tileMenuReturnsToViewMap = fromViewMap;
@@ -238,6 +239,8 @@ namespace SagesOfOzvaram
                     break;
 
                 case "MoveToTile":
+                    if (!ConfirmBodyGuardMove(_tileMenuHex))
+                        break;
                     MoveUnitTowards(_playerUnit, _tileMenuHex);
                     CloseTileMenu(forceTurnMenu: true);
                     break;
