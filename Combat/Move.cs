@@ -186,6 +186,21 @@ namespace SagesOfOzvaram.Combat
         public bool GrantsRageOnHit { get; init; }
 
         /// <summary>
+        /// Mighty Slash, reworked on request into "a simple damage amplifier move": &gt;0 = this
+        /// move's ENTIRE damage is the equipped weapon's own first/basic Attack (sourceWeapon.
+        /// Attacks[0] - e.g. a Sword's Slash, a Dagger's Stab), fully resolved as that move would
+        /// normally hit (its own FlatBase/StrengthDivisor/Guard-multiplier/specialist bonus all
+        /// included), then multiplied by this value (1.5 = 150%) - see GetDamageBreakdown's own
+        /// early branch for it. A deliberately different shape from WeaponDamagePercent (which
+        /// only scales a SLICE of flat weapon power, added on top of this move's own BaseDamage/
+        /// StrengthDivisor) - this move has no base/STR formula of its own at all once this is
+        /// set; it's purely "however hard your weapon already hits, 150% of that." Requires
+        /// Game1.CastSpellAsAttack to pass the real equipped weapon through as sourceWeapon, same
+        /// as WeaponDamagePercent needs. 0 (the default) leaves every other move untouched.
+        /// </summary>
+        public float WeaponAttackMultiplier { get; init; }
+
+        /// <summary>
         /// A single-target cleanse (e.g. Minor Cleanse): removes ONE affliction of the caster's
         /// choice from a unit within Range, costing MPCost plus that affliction's own cleanse cost
         /// (Combat.Afflictions.CleanseCost). Cast through Game1.CastCleanse.
@@ -658,7 +673,7 @@ namespace SagesOfOzvaram.Combat
               EmpowersNextMeleeAttack = EmpowersNextMeleeAttack, NextMeleeAttackBonusDamage = NextMeleeAttackBonusDamage, NextMeleeAttackBonusIntDivisor = NextMeleeAttackBonusIntDivisor,
               AttackType = AttackType,
               FireDamageDealtBonusPercent = FireDamageDealtBonusPercent, FrostDamageTakenReductionPercent = FrostDamageTakenReductionPercent, GrantsFreezeImmunity = GrantsFreezeImmunity,
-              IsBodyGuard = IsBodyGuard, GrantsRageOnHit = GrantsRageOnHit };
+              IsBodyGuard = IsBodyGuard, GrantsRageOnHit = GrantsRageOnHit, WeaponAttackMultiplier = WeaponAttackMultiplier };
         }
 
         /// <summary>
@@ -686,6 +701,24 @@ namespace SagesOfOzvaram.Combat
         {
             var breakdown = new DamageBreakdown();
             float bonus = 0f;
+
+            // Mighty Slash, reworked on request: "150% of normal damage" means 150% of the
+            // ENTIRE normal-attack result (flat weapon power, STR scaling, Guard multiplier,
+            // specialist bonus all included), not just a slice of flat weapon power the way
+            // WeaponDamagePercent below works - so this resolves the weapon's own first/basic
+            // Attack (its full formula, including any crit/guard/specialist terms IT carries)
+            // and multiplies that whole thing, rather than computing anything of its own. Early
+            // return - none of this move's own FlatBase/StrengthDivisor/etc. below ever applies
+            // once WeaponAttackMultiplier is set.
+            if (WeaponAttackMultiplier > 0f && sourceWeapon != null && sourceWeapon.Attacks.Count > 0)
+            {
+                var normalAttack = sourceWeapon.Attacks[0];
+                var normalBreakdown = normalAttack.GetDamageBreakdown(attacker, target, sourceWeapon);
+                breakdown.WeaponNormalDamage = normalBreakdown.Total;
+                breakdown.WeaponAttackMultiplier = WeaponAttackMultiplier;
+                breakdown.Total = (int)Math.Round(normalBreakdown.Total * WeaponAttackMultiplier);
+                return breakdown;
+            }
 
             // WeaponDamagePercent (e.g. Arrow Rain): a deliberately different shape from every
             // other move's "weapon AttackPower REPLACES BaseDamage" rule below - here the weapon

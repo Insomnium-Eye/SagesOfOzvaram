@@ -5676,7 +5676,8 @@ namespace SagesOfOzvaram
             if (move.TargetsAllies)
                 return false;
 
-            return move.BaseDamage > 0 || move.DamagePerTargetMP > 0f || move.DamageByTargetAggro != null || (move.Range > 0 && move.InflictsStatusEffect != null);
+            return move.BaseDamage > 0 || move.DamagePerTargetMP > 0f || move.DamageByTargetAggro != null || (move.Range > 0 && move.InflictsStatusEffect != null)
+                || move.WeaponAttackMultiplier > 0f;
         }
 
         /// <summary>
@@ -5736,8 +5737,10 @@ namespace SagesOfOzvaram
 
             // See the comment above the weapon-requirement block: every other spell-as-attack
             // resolves with sourceWeapon null, but a WeaponDamagePercent move needs the real
-            // equipped weapon's AttackPower to read anything at all.
-            Weapon effectiveWeapon = move.WeaponDamagePercent > 0f ? _playerUnit.EquippedWeapon : null;
+            // equipped weapon's AttackPower to read anything at all - same for
+            // WeaponAttackMultiplier (Mighty Slash), which needs the whole equipped weapon object
+            // to resolve its own first Attack.
+            Weapon effectiveWeapon = (move.WeaponDamagePercent > 0f || move.WeaponAttackMultiplier > 0f) ? _playerUnit.EquippedWeapon : null;
 
             if (move.RequiresTarget)
             {
@@ -10895,7 +10898,12 @@ namespace SagesOfOzvaram
                 return $"+{move.GetHealAuraAmount(caster)}";
             if (move.DamageByTargetAggro != null)
                 return $"{move.DamageByTargetAggro.Min()}-{move.DamageByTargetAggro.Max()}";
-            int damage = move.GetDamage(caster);
+            // Mighty Slash (WeaponAttackMultiplier) needs a real weapon to show any number at
+            // all (its own FlatBase/StrengthDivisor are both 0) - same for WeaponDamagePercent's
+            // own weapon slice, best-effort against whatever's actually equipped right now (not
+            // checked against RequiredWeaponTypes here - this is just a preview number).
+            Weapon previewWeapon = (move.WeaponDamagePercent > 0f || move.WeaponAttackMultiplier > 0f) ? caster.EquippedWeapon : null;
+            int damage = move.GetDamage(caster, null, previewWeapon);
             if (damage > 0)
                 return damage.ToString();
             if (move.HealFlat > 0)
@@ -10914,7 +10922,8 @@ namespace SagesOfOzvaram
                 return $"Heal: HP restored to you and every ally within {move.HealAuraRadius} tiles at the start of each of your turns while active.";
             if (move.DamageByTargetAggro != null)
                 return "Damage: depends on the target's aggression toward you - the angrier it is, the harder this hits.";
-            if (move.GetDamage(_playerUnit) > 0)
+            Weapon previewWeapon = (move.WeaponDamagePercent > 0f || move.WeaponAttackMultiplier > 0f) ? _playerUnit.EquippedWeapon : null;
+            if (move.GetDamage(_playerUnit, null, previewWeapon) > 0)
                 return "Damage: damage this spell deals, computed from the caster's stats.";
             if (move.HealFlat > 0)
                 return "Heal: flat HP this spell restores.";

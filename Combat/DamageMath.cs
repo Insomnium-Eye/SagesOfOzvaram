@@ -42,6 +42,10 @@ namespace SagesOfOzvaram.Combat
         public float WeaponDamagePercent;
         public float WeaponDamageBonus;
 
+        /// <summary>Mighty Slash (Move.WeaponAttackMultiplier): the equipped weapon's own first Attack, fully resolved as a normal hit, BEFORE this move's multiplier - and the multiplier itself (e.g. 1.5 = 150%). 0 = this move doesn't work this way.</summary>
+        public int WeaponNormalDamage;
+        public float WeaponAttackMultiplier;
+
         /// <summary>The same value Move.GetDamage returns - FlatBase + every bonus term above, rounded. Pre-crit, pre-mitigation.</summary>
         public int Total;
     }

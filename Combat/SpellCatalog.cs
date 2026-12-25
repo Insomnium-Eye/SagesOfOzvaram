@@ -668,13 +668,24 @@ namespace SagesOfOzvaram.Combat
             { GrantsRageOnHit = true },
             "imgs/Cards/Spells/Rage_CardArt");
 
+        /// <summary>
+        /// Reworked on request into "a simple damage amplifier move": previously a flat
+        /// `4 + STR/2` approximation of "150% of the equipped weapon's damage" (the real thing
+        /// wasn't possible yet - see the GDD's old note on this), now the real thing - 150% of
+        /// whatever the equipped weapon's own basic attack would actually deal (Move.
+        /// WeaponAttackMultiplier). Requires a Sword or Dagger/Knife equipped, on request, same
+        /// RequiredWeaponTypes auto-equip-from-inventory-for-+1-AP (or refuse outright with
+        /// neither carried) every Bow/Crossbow move already uses - there's no separate "Knife"
+        /// WeaponType, Dagger covers it.
+        /// </summary>
         public static readonly SpellCard MightySlash = new SpellCard(
             "Mighty Slash",
-            "Channel extra force into whatever weapon is equipped, dealing 150% of its normal damage.",
+            "Requires a Sword or Dagger/Knife. Channel extra force into it, dealing 150% of its normal damage.",
             HeroClass.Warrior,
             new Move("Mighty Slash", "One devastating swing, whatever's in hand.",
-                apCost: 1, mpCost: 3, range: 1, baseAccuracy: 0.90f, baseDamage: 4,
-                strengthDivisor: 2f, damageType: DamageType.Sharp) { AttackType = AttackType.Melee },
+                apCost: 1, mpCost: 3, range: 1, baseAccuracy: 0.90f, baseDamage: 0,
+                damageType: DamageType.Sharp, requiredWeaponTypes: new[] { WeaponType.Dagger, WeaponType.OneHandedSword })
+            { AttackType = AttackType.Melee, WeaponAttackMultiplier = 1.5f },
             "imgs/Cards/Spells/MightySlash_CardArt");
 
         public static readonly SpellCard SummonBlade = new SpellCard(
