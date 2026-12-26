@@ -73,6 +73,7 @@ namespace SagesOfOzvaram
             HookMovementRule();
             _turnSystem.UnitTurnStarted += AnnounceAggroLock;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedHealAura;
+            _turnSystem.UnitTurnStarted += OnUnitTurnStartedShieldWallAura;
             _turnSystem.UnitTurnEnded += CountChannelTurn;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedChannelsAndProjectiles;
             _turnSystem.UnitTurnStarted += OnUnitTurnStartedTurnHeals;
@@ -202,6 +203,16 @@ namespace SagesOfOzvaram
                 ExecuteTeleportStrike(targetTile);
                 return;
             }
+            if (move.HitsPathRadius > 0)
+            {
+                ExecuteWhirlwind(targetTile);
+                return;
+            }
+            if (move.ChargesCaster)
+            {
+                ExecuteCharge(targetTile);
+                return;
+            }
             caster.SpendAP(caster.GetEffectiveAPCost(move, null));
             caster.CurrentMP = Math.Max(0, caster.CurrentMP - move.MPCost);
             if (_pendingSpellCard != null)
@@ -263,6 +274,8 @@ namespace SagesOfOzvaram
                     ? BuildCombatLogMessage(caster, move, outcomes)
                     : $"{caster.Name}'s {move.Name} lands with no unit nearby.",
                 BuildDamageCalcLines(move, outcomes));
+            ShowCounterAttacks(outcomes);
+            ApplyDisarms(outcomes);
 
             int treeDamage = move.GetDamage(caster);
             foreach (var hex in _hexGrid.GetNeighbors(tile.col, tile.row))
@@ -279,6 +292,100 @@ namespace SagesOfOzvaram
                     RemoveTree(tree);
                 }
             }
+
+            if (card != null)
+                RemoveCardFromHand(card);
+            CancelSkillShot(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Charge (Move.ChargesCaster), reworked on request ("should be able to target a tile,
+        /// not exclusively a unit"): dashes the caster to the picked tile in a straight line -
+        /// same movement rule Teleport Strike already uses, passing through every tile on the
+        /// way, cut short by an obstruction - then resolves the hit from the landing tile
+        /// (HitsRadiusAroundSelf, same shape Teleport Strike uses). Mechanically identical to
+        /// ExecuteTeleportStrike; its own copy exists purely so the message reads "charges"
+        /// instead of "teleports."
+        /// </summary>
+        private void ExecuteCharge((int col, int row) tile)
+        {
+            var caster = _playerUnit;
+            var move = _pendingMove;
+            var card = _pendingSpellCard;
+
+            // Movement rule: the caster passes through every tile on the way; a trap there
+            // stops it early and the charge lands wherever it ended up.
+            var intended = tile;
+            tile = MoveUnitStraightTo(caster, tile, MovementKind.Advance);
+            ReleasePinOnMovedTarget(caster);
+            if (!caster.IsAlive)
+            {
+                if (card != null)
+                    RemoveCardFromHand(card);
+                CancelSkillShot(returnToCardMenu: false);
+                return;
+            }
+            ShowCombatMessage(tile == intended
+                ? $"{caster.Name} charges to ({tile.col}, {tile.row})!"
+                : $"{caster.Name}'s charge is cut short at ({tile.col}, {tile.row})!");
+
+            var outcomes = AttackResolver.Resolve(caster, null, move, null, _hexGrid, _map, _units);
+            SpawnAttackAnimations(caster, move, outcomes);
+            StartKnockbackTosses(outcomes);
+            ShowCombatMessage(outcomes.Count > 0
+                    ? BuildCombatLogMessage(caster, move, outcomes)
+                    : $"{caster.Name}'s {move.Name} lands with no one nearby.",
+                BuildDamageCalcLines(move, outcomes));
+            ShowCounterAttacks(outcomes);
+            ApplyDisarms(outcomes);
+
+            if (card != null)
+                RemoveCardFromHand(card);
+            CancelSkillShot(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Whirlwind (Move.HitsPathRadius), on request: "select a tile within a medium range. The
+        /// caster will then 'spin' towards that target, dealing damage... to anything within a
+        /// radius of the path." Dashes the caster in a straight line toward the picked tile - same
+        /// movement rule every other straight-line move uses (Teleport Strike, Leap, Mercy
+        /// Reach's pull), passing through every tile on the way, cut short by an obstruction -
+        /// then resolves damage against everyone within Move.HitsPathRadius hexes of the ACTUAL
+        /// path traveled (see AttackResolver.GetPathTargets), using whatever weapon is currently
+        /// equipped (WeaponDamagePercent/StrengthDivisor - no required weapon type, unlike Mighty
+        /// Slash, since the request just says "based on the weapon equipped").
+        /// </summary>
+        private void ExecuteWhirlwind((int col, int row) tile)
+        {
+            var caster = _playerUnit;
+            var move = _pendingMove;
+            var card = _pendingSpellCard;
+            var sourceWeapon = caster.EquippedWeapon;
+
+            var startHex = _hexGrid.WorldToHex(caster.Position);
+            var intended = tile;
+            var end = MoveUnitStraightTo(caster, tile, MovementKind.Leap);
+            ReleasePinOnMovedTarget(caster);
+            if (!caster.IsAlive)
+            {
+                if (card != null)
+                    RemoveCardFromHand(card);
+                CancelSkillShot(returnToCardMenu: false);
+                return;
+            }
+            ShowCombatMessage(end == intended
+                ? $"{caster.Name} spins toward ({end.col}, {end.row})!"
+                : $"{caster.Name}'s spin is cut short at ({end.col}, {end.row})!");
+
+            var outcomes = AttackResolver.Resolve(caster, null, move, sourceWeapon, _hexGrid, _map, _units, pathStartHex: startHex);
+            SpawnAttackAnimations(caster, move, outcomes);
+            StartKnockbackTosses(outcomes);
+            ShowCombatMessage(outcomes.Count > 0
+                    ? BuildCombatLogMessage(caster, move, outcomes)
+                    : $"{caster.Name}'s {move.Name} finds nothing to hit.",
+                BuildDamageCalcLines(move, outcomes));
+            ShowCounterAttacks(outcomes);
+            ApplyDisarms(outcomes);
 
             if (card != null)
                 RemoveCardFromHand(card);

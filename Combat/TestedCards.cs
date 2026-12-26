@@ -74,6 +74,18 @@ namespace SagesOfOzvaram.Combat
             "Taunt",
             "Bodyguard", // reported as "Body Guard" - the card's own name is "Bodyguard"
             "Rage",
+            "Mighty Slash",
+            "Challenging Roar",
+            "Last Stand",
+            "Juggernaut's Resolve",
+            "Whirlwind",
+            "Shield Wall",
+            "Execute",
+            "Charge",
+            "Battle Cry",
+            "Counter Stance",
+            "Disarm",
+            "Iron Will",
         };
     }
 }

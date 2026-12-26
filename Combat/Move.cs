@@ -164,6 +164,33 @@ namespace SagesOfOzvaram.Combat
         public bool IsAggroGeneration => AggroGeneration > 0;
 
         /// <summary>
+        /// Challenging Roar, on request (replacing Summon Blade/Shield - see
+        /// SpellCatalog.ChallengingRoar): &gt;0 = an AoE version of AggroGeneration - no
+        /// targeting step, generates this much aggression from EVERY enemy/neutral unit within
+        /// Range of the caster at once (self-centered, like HitsRadiusAroundSelf but without
+        /// dealing any damage), rather than one chosen target getting the full amount. Cast
+        /// through Game1.CastChallengingRoar, its own instant dispatch shape - not
+        /// SpellCaster.CastSelfUtility (it affects OTHER units, not the caster) and not
+        /// AttackResolver (it deals no damage at all).
+        /// </summary>
+        public int AreaAggroGeneration { get; init; }
+
+        /// <summary>True for an AoE "demand everyone nearby's attention at once" move (see AreaAggroGeneration).</summary>
+        public bool IsAreaAggroGeneration => AreaAggroGeneration > 0;
+
+        /// <summary>
+        /// Last Stand, on request (replacing Summon Blade/Shield alongside Challenging Roar):
+        /// &gt;0 = this move grants Last Stand (StatusEffect.LastStandMaxDefResBonus) to the
+        /// caster for StatusDurationTurns - a self buff whose DEF/RES bonus scales UP the lower
+        /// the bearer's current HP is, from 0 at full HP up to this value at 0 HP. Same
+        /// self-utility shape the 5 flat stat buffs above already use
+        /// (SpellCaster.IsSelfUtility/CastSelfUtility), just read live off current HP instead of
+        /// being a fixed number - see BaseUnit.GetLastStandBonus. 0 (the default) doesn't grant
+        /// it at all.
+        /// </summary>
+        public float LastStandMaxDefResBonus { get; init; }
+
+        /// <summary>
         /// Body Guard, on request: a single-target cast on an ally or neutral unit within Range
         /// that links caster and target as guard/ward (StatusEffect.BodyGuardTarget/BodyGuardedBy)
         /// rather than dealing damage or granting a plain buff - its own dispatch shape, cast
@@ -184,6 +211,45 @@ namespace SagesOfOzvaram.Combat
         /// active, scaled to the % of max HP that hit cost.
         /// </summary>
         public bool GrantsRageOnHit { get; init; }
+
+        /// <summary>
+        /// Counter Stance, on request: true = CastSelfUtility's generic stat-buff path (already
+        /// used for this card's own "substantial" DefenseBuff/ResistanceBuff) also marks the
+        /// resulting StatusEffect's own IsCounterStance - see StatusEffect.IsCounterStance's own
+        /// doc comment for the actual reflexive-counter-attack logic, which lives in
+        /// AttackResolver.ResolveAgainst since it needs the grid/map/unit list this Move-level
+        /// flag alone can't reach.
+        /// </summary>
+        public bool GrantsCounterStance { get; init; }
+
+        /// <summary>
+        /// Disarm, reworked on request ("cause the target to drop whatever weapon they have
+        /// equipped... only if the target's STR is lower than the caster, should it be
+        /// guaranteed. If the STR is equal, there should be a 95% chance... the higher the
+        /// target's STR is over the caster's, the chance goes lower... 20 or more [higher], the
+        /// chance should be 1%, and then remain at 1%"): true = this move isn't a damage formula
+        /// at all - a BaseUnit.RemoveFromInventory of the target's own EquippedWeapon, chance-
+        /// gated purely by the STR difference above (no separate ACC/EVA roll - see Move.
+        /// Unavoidable on this card). See AttackResolver.ResolveAgainst's own dedicated branch,
+        /// which skips the normal crit/damage-breakdown/TakeDamage pipeline entirely for this -
+        /// either the weapon drops or nothing happens. The dropped weapon itself becomes a real
+        /// Combat.DroppedItem on the ground (AttackOutcome.DisarmedWeapon - Game1.ApplyDisarms
+        /// does the actual drop, AttackResolver has no map/dropped-item state of its own to touch),
+        /// pickup-able by anyone via the same "Pick Up" Action a dropped Meat already uses.
+        /// </summary>
+        public bool DisarmsOnHit { get; init; }
+
+        /// <summary>
+        /// Iron Will, reworked on request ("instead of giving a DEF/RES buff like many other
+        /// spells, it should make it so that the caster is immune to STUN, ROOT, SLEEP, SLOW, or
+        /// any other movement limiting effect"): CastSelfUtility's generic stat-buff path marks
+        /// the resulting StatusEffect's own GrantsMovementImpairmentImmunity - see
+        /// StatusEffect.GrantsMovementImpairmentImmunity's own doc comment for the actual
+        /// immunity logic, which lives in BaseUnit (ApplyStatusEffect/ApplySpeedReduction/
+        /// ApplyKnockdown) since that's the only place every movement-limiting effect in the
+        /// game actually lands.
+        /// </summary>
+        public bool GrantsMovementImpairmentImmunity { get; init; }
 
         /// <summary>
         /// Mighty Slash, reworked on request into "a simple damage amplifier move": &gt;0 = this
@@ -281,6 +347,66 @@ namespace SagesOfOzvaram.Combat
         public float HealAuraIntDivisor { get; init; }
         public int HealAuraUpkeepMP { get; init; }
         public bool IsHealAura => HealAuraRadius > 0;
+
+        /// <summary>
+        /// Shield Wall, reworked on request ("a short, but very strong damage mitigator for the
+        /// caster and all allies within 3 tiles... reduce all incoming damage by 50% until the
+        /// start of the warrior's next turn... act like an aura, like the cleric's aura spells,
+        /// following the warrior wherever he goes"): &gt;0 = casting it raises a damage-reduction
+        /// aura around the caster of this radius (caster included) that grants every living ally
+        /// currently inside it a "Shielded" copy of ShieldWallReductionPercent off ALL incoming
+        /// damage (StatusEffect.DamageTakenReductionPercent - the same "last, flat % off
+        /// everything" pipeline Guarded already uses in BaseUnit.TakeDamage, no changes needed
+        /// there), lasting exactly 1 turn - until the start of the caster's own next turn - and
+        /// following the caster/allies in real time as they move, same shape Heal Aura
+        /// (HealAuraRadius) already established, just granting a damage-reduction buff to
+        /// everyone currently in range instead of pulsing heals. See Game1.ShieldWallAura.cs.
+        /// </summary>
+        public int ShieldWallAuraRadius { get; init; }
+        public float ShieldWallReductionPercent { get; init; }
+        public bool IsShieldWallAura => ShieldWallAuraRadius > 0;
+
+        /// <summary>
+        /// Whirlwind, reworked on request ("select a tile within a medium range. The caster will
+        /// then 'spin' towards that target, dealing damage... to anything within a radius of the
+        /// path"): &gt;0 = this TargetsTile move doesn't just land on the picked tile - the caster
+        /// dashes there in a straight line (same movement rule every other straight-line move
+        /// uses - Teleport Strike, Leap, Mercy Reach's pull - passing through every tile on the
+        /// way, cut short by an obstruction), and every living unit within this many hexes of ANY
+        /// point along the ACTUAL path traveled (start to wherever the dash really ended, not
+        /// just the final tile) takes damage, same "no team filter" rule every other AoE shape
+        /// (HitsAllAdjacent/HitsCone/HitsRadius*) already uses. Damage itself is the normal
+        /// WeaponDamagePercent/StrengthDivisor formula (a slice of the equipped weapon's power
+        /// plus a little Strength) - no RequiredWeaponTypes gate, since the request just says
+        /// "based on the weapon equipped," not "requires a specific one" the way Mighty Slash
+        /// did. See AttackResolver.GetPathTargets/Game1.ExecuteWhirlwind.
+        /// </summary>
+        public int HitsPathRadius { get; init; }
+
+        /// <summary>
+        /// Execute, on request ("simply kill anything at or below 10% of their maximum health,
+        /// fails otherwise"): &gt;0 = this move isn't a damage formula at all - a binary HP-
+        /// threshold check instead. If the target's current HP is at or below this fraction of
+        /// its own EffectiveMaxHP, it dies outright (BaseUnit.Kill - bypasses DEF/RES, Guarded/
+        /// Shield Wall, Mana Shield, everything); otherwise the move fails completely (no damage,
+        /// no partial effect). See AttackResolver.ResolveAgainst's own dedicated branch, which
+        /// skips the normal crit/damage-breakdown/TakeDamage pipeline entirely for this - it's
+        /// either a kill or nothing, never a number.
+        /// </summary>
+        public float ExecutesBelowHPPercent { get; init; }
+
+        /// <summary>
+        /// Charge, reworked on request ("should be able to target a tile, not exclusively a
+        /// unit"): true = this TargetsTile move dashes the caster there in a straight line (same
+        /// movement rule Teleport Strike/Whirlwind/Leap already share - passing through every
+        /// tile on the way, cut short by an obstruction), then resolves its hit from the landing
+        /// tile (typically HitsRadiusAroundSelf, same shape Teleport Strike uses) - "mostly used
+        /// as a gap closer," so a tile with nothing nearby is a perfectly normal, undamaging use.
+        /// Its own dedicated dispatch/messaging (Game1.ExecuteCharge) rather than reusing
+        /// TeleportsCaster, purely so the combat log reads "charges" instead of "teleports" -
+        /// mechanically identical to Teleport Strike otherwise.
+        /// </summary>
+        public bool ChargesCaster { get; init; }
 
         /// <summary>
         /// Sanctified Prelude, on request: true = casting this move (a self-buff) also empowers
@@ -673,7 +799,11 @@ namespace SagesOfOzvaram.Combat
               EmpowersNextMeleeAttack = EmpowersNextMeleeAttack, NextMeleeAttackBonusDamage = NextMeleeAttackBonusDamage, NextMeleeAttackBonusIntDivisor = NextMeleeAttackBonusIntDivisor,
               AttackType = AttackType,
               FireDamageDealtBonusPercent = FireDamageDealtBonusPercent, FrostDamageTakenReductionPercent = FrostDamageTakenReductionPercent, GrantsFreezeImmunity = GrantsFreezeImmunity,
-              IsBodyGuard = IsBodyGuard, GrantsRageOnHit = GrantsRageOnHit, WeaponAttackMultiplier = WeaponAttackMultiplier };
+              IsBodyGuard = IsBodyGuard, GrantsRageOnHit = GrantsRageOnHit, GrantsCounterStance = GrantsCounterStance, DisarmsOnHit = DisarmsOnHit,
+              GrantsMovementImpairmentImmunity = GrantsMovementImpairmentImmunity, WeaponAttackMultiplier = WeaponAttackMultiplier,
+              AreaAggroGeneration = AreaAggroGeneration, LastStandMaxDefResBonus = LastStandMaxDefResBonus,
+              ShieldWallAuraRadius = ShieldWallAuraRadius, ShieldWallReductionPercent = ShieldWallReductionPercent,
+              HitsPathRadius = HitsPathRadius, ExecutesBelowHPPercent = ExecutesBelowHPPercent, ChargesCaster = ChargesCaster };
         }
 
         /// <summary>

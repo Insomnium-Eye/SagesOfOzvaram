@@ -38,6 +38,10 @@ namespace SagesOfOzvaram
             // Heal auras (Halo of Tez) linger around their bearer as it moves, and reach allies who move into them.
             ApplyHealAurasOnEnter(unit, tile);
 
+            // Shield Wall's damage-reduction aura: same "follows the bearer, reaches whoever
+            // steps into range" shape as Heal Aura, just granting a buff instead of pulsing heals.
+            ApplyShieldWallAuraOnEnter(unit, tile);
+
             // Body Guard, on request ("the caster must follow the guarded unit when that
             // guarded unit moves"): lives HERE rather than only in MoveUnitTowards, since this
             // one hook fires for every tile ANY movement carries a unit through - walking,

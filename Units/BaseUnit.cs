@@ -113,9 +113,11 @@ namespace SagesOfOzvaram.Units
             }
         }
 
-        /// <summary>Apply a Slowed effect: takes the stronger of any existing reduction% and the longer of any existing duration, rather than either shortening or weakening one already active.</summary>
+        /// <summary>Apply a Slowed effect: takes the stronger of any existing reduction% and the longer of any existing duration, rather than either shortening or weakening one already active. Iron Will, on request: a no-op entirely while IsImmuneToMovementImpairment - Slowed is applied here directly rather than through ApplyStatusEffect, so that check alone wouldn't catch it.</summary>
         public void ApplySpeedReduction(float percent, int turns)
         {
+            if (IsImmuneToMovementImpairment)
+                return;
             SpeedReductionPercent = Math.Max(SpeedReductionPercent, percent);
             SpeedReductionTurnsRemaining = Math.Max(SpeedReductionTurnsRemaining, turns);
         }
@@ -317,6 +319,17 @@ namespace SagesOfOzvaram.Units
             if (IsFamilyBlocked(effect.EffectiveFamily))
                 return;
 
+            // Iron Will, on request ("immune to STUN, ROOT, SLEEP, SLOW, or any other movement
+            // limiting effect"): PreventsMovement/RestrictsActions are already the two generic
+            // flags Stunned/Snared/Weak Root (and every other Root tier)/Deep Sleep all set, and
+            // SpeedReductionPercent is the one Frostbite's own speed hit sets directly on its own
+            // StatusEffect - covering all three catches every movement-limiting effect that
+            // flows through here without needing to name each one. Slowed (ApplySpeedReduction)
+            // and Knockdown (ApplyKnockdown) bypass this method entirely - see their own matching
+            // checks below.
+            if (IsImmuneToMovementImpairment && (effect.PreventsMovement || effect.RestrictsActions || effect.SpeedReductionPercent > 0f))
+                return;
+
             if (effect.RemovesFamiliesOnApply != null)
                 StatusEffects.RemoveAll(e => effect.RemovesFamiliesOnApply.Contains(e.EffectiveFamily));
 
@@ -327,6 +340,9 @@ namespace SagesOfOzvaram.Units
         /// <summary>True if an active effect's BlocksFamilies includes `family` (e.g. Wet blocks "Burning") - ApplyStatusEffect refuses such an effect.</summary>
         public bool IsFamilyBlocked(string family) =>
             StatusEffects.Any(e => e.BlocksFamilies != null && e.BlocksFamilies.Contains(family));
+
+        /// <summary>Iron Will, on request: true while any active effect (its own buff) has GrantsMovementImpairmentImmunity set - see ApplyStatusEffect/ApplySpeedReduction/ApplyKnockdown, the three places a movement-limiting effect can actually land.</summary>
+        public bool IsImmuneToMovementImpairment => StatusEffects.Any(e => e.GrantsMovementImpairmentImmunity);
 
         /// <summary>The active effect (if any) of the given family, whatever tier it's currently at (e.g. "Burning" finds "Weak Burning" or "Major Burning") - see StatusEffect.Family.</summary>
         public StatusEffect GetStatusEffectByFamily(string family) => StatusEffects.FirstOrDefault(e => e.EffectiveFamily == family);
@@ -472,9 +488,21 @@ namespace SagesOfOzvaram.Units
         // grows - see StackBonusTable) - no further scaling needed here.
         private int StatusStrengthBonus => StatusEffects.Sum(e => e.StrengthBonus);
         private int StatusAccuracyBonus => StatusEffects.Sum(e => e.AccuracyBonus);
-        private int StatusDefenseBonus => StatusEffects.Sum(e => e.DefenseBonus);
-        private int StatusResistanceBonus => StatusEffects.Sum(e => e.ResistanceBonus);
+        private int StatusDefenseBonus => StatusEffects.Sum(e => e.DefenseBonus + GetLastStandBonus(e));
+        private int StatusResistanceBonus => StatusEffects.Sum(e => e.ResistanceBonus + GetLastStandBonus(e));
         private int StatusIntelligenceBonus => StatusEffects.Sum(e => e.IntelligenceBonus);
+
+        /// <summary>
+        /// Last Stand, on request: the one exception to the "every bonus field already holds its
+        /// current value" rule above - scales LIVE off current HP every time it's read (0 at
+        /// full HP, up to e.LastStandMaxDefResBonus at 0 HP), rather than being pre-computed and
+        /// stored on the effect by whatever granted it, since HP can change from plenty of other
+        /// places (any hit, any heal) that would otherwise all need to remember to update it.
+        /// </summary>
+        private int GetLastStandBonus(StatusEffect e) =>
+            e.LastStandMaxDefResBonus > 0f && EffectiveMaxHP > 0
+                ? (int)Math.Round(e.LastStandMaxDefResBonus * (1f - Math.Clamp(HP, 0, EffectiveMaxHP) / (float)EffectiveMaxHP))
+                : 0;
 
         /// <summary>Every stat currently sitting away from its base value because of an active StatusEffect, as (StatCode, NetBonus) pairs - a stat with no active effect touching it is left out entirely rather than listed at 0. StatCode is one of "STR"/"ACC"/"DEF"/"RES"/"INT", matching Game1's per-stat icon lookup for the on-screen stat-change display. Negative values (a weakening Affliction) are included the same as positive ones.</summary>
         public IReadOnlyList<(string StatCode, int Bonus)> GetActiveStatBonuses()
@@ -813,6 +841,12 @@ namespace SagesOfOzvaram.Units
 
         public void ApplyKnockdown(int standUpApCost)
         {
+            // Iron Will, on request ("immune to... any other movement limiting effect") - Knocked
+            // Down is tracked here directly (IsKnockedDown/KnockdownStandUpAPCost), not through
+            // ApplyStatusEffect, so that check alone wouldn't catch it.
+            if (IsImmuneToMovementImpairment)
+                return;
+
             IsKnockedDown = true;
             KnockdownStandUpAPCost = standUpApCost;
 
@@ -1191,6 +1225,20 @@ namespace SagesOfOzvaram.Units
         /// <summary>True if there's enough item-box room left (see RemainingCarryWeight) to add `item` on top of everything already carried.</summary>
         public bool CanCarryConsumable(ConsumableItem item) => item != null && item.Weight <= RemainingCarryWeight;
 
+        /// <summary>
+        /// Disarm/the "Pick Up" Action, on request ("weapons should count as items... which SHOULD
+        /// add that item to the map, which can be picked up by another unit"): true if there's
+        /// enough item-box room left to pick a dropped Weapon up off the ground. Deliberately the
+        /// same shared RemainingCarryWeight budget CanCarryConsumable already checks, NOT
+        /// CanCarry's own Weapon-only RemainingInventoryWeight - a ground pickup always respects
+        /// the combined item box, same as Meat does, so a unit stuffed full of consumables can't
+        /// also scoop up a dropped weapon for free. TryAddToInventory still re-checks CanCarry
+        /// itself when the pickup actually happens, but since RemainingCarryWeight &lt;=
+        /// RemainingInventoryWeight always (consumables only ever shrink the shared budget
+        /// further), passing this check already guarantees that one will too.
+        /// </summary>
+        public bool CanCarryWeapon(Weapon item) => item != null && item.Weight <= RemainingCarryWeight;
+
         /// <summary>Flat AP cost of the "Pick Up" Action (see TurnMenuBuilder/Game1.ExecutePickUp) - picking up whatever dropped item is on this unit's own tile or one tile away.</summary>
         public const int PickUpAPCost = 1;
 
@@ -1506,6 +1554,19 @@ namespace SagesOfOzvaram.Units
             }
 
             return breakdown;
+        }
+
+        /// <summary>
+        /// Execute, on request ("simply kill anything at or below 10% of their maximum health"):
+        /// an outright kill, bypassing EVERYTHING - DEF/RES, Guarded/Shield Wall's
+        /// DamageTakenReductionPercent, Mana Shield's ShieldPoints absorption, all of it. Unlike
+        /// ApplyTrueDamage (which still respects a damage-taken reduction), this always zeroes HP
+        /// - "simply kill," not "deal damage equal to current HP through the normal pipeline."
+        /// </summary>
+        public void Kill()
+        {
+            HP = 0;
+            UpdateFaintStatus();
         }
 
         /// <summary>

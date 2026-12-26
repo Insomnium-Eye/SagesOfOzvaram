@@ -106,16 +106,19 @@ namespace SagesOfOzvaram.Combat
                 options.Add(new TurnMenuOption { Id = "Items", Label = "Items" });
 
             // Actions: our first one is "Pick Up" - shown once a dropped item (e.g. Meat from a
-            // slain Wild beast - see Game1's death sweep) is on the unit's own tile or exactly
+            // slain Wild beast - see Game1's death sweep, or a Weapon Disarm just knocked loose -
+            // on request, "weapons should count as items... which SHOULD add that item to the
+            // map, which can be picked up by another unit") is on the unit's own tile or exactly
             // one tile away, the unit can afford the flat 1 AP cost, AND there's actual item-box
-            // room for it (BaseUnit.CanCarryConsumable) - not shown at all otherwise, same
-            // "don't offer what can't work" rule every other option here already follows. A
-            // single top-level option rather than its own submenu, since there's only one kind
-            // of Action right now - see BaseUnit.PickUpAPCost/Game1.ExecutePickUp.
+            // room for it (BaseUnit.CanCarryConsumable/CanCarryWeapon) - not shown at all
+            // otherwise, same "don't offer what can't work" rule every other option here already
+            // follows. A single top-level option rather than its own submenu, since there's only
+            // one kind of Action right now - see BaseUnit.PickUpAPCost/Game1.ExecutePickUp.
             var unitHex = grid.WorldToHex(unit.Position);
             bool canPickUp = unit.CanPickUpItems && unit.CurrentAP >= BaseUnit.PickUpAPCost && droppedItems.Any(d =>
                 grid.GetDistance(unitHex.col, unitHex.row, grid.WorldToHex(d.Position).col, grid.WorldToHex(d.Position).row) <= 1
-                && d.Item is ConsumableItem consumable && unit.CanCarryConsumable(consumable));
+                && ((d.Item is ConsumableItem consumable && unit.CanCarryConsumable(consumable))
+                    || (d.Item is Weapon weapon && unit.CanCarryWeapon(weapon))));
             // Toggles (e.g. Halo of Tez): a free "End <name>" option for each one active.
             foreach (var toggle in unit.StatusEffects.Where(e => e.ToggleOffLabel != null))
                 options.Add(new TurnMenuOption { Id = "ToggleOff:" + toggle.Name, Label = toggle.ToggleOffLabel });

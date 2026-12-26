@@ -28,6 +28,22 @@ namespace SagesOfOzvaram.Combat
         public StatusRank? KnockbackSeverity { get; set; }
         public bool TargetFainted { get; set; }
 
+        /// <summary>Execute (Move.ExecutesBelowHPPercent): true = this hit killed the target outright via the HP-threshold check, not a damage number.</summary>
+        public bool Executed { get; set; }
+
+        /// <summary>Execute: true = the target was above the HP threshold, so the move did nothing at all (distinct from a miss - it connected, the condition just wasn't met).</summary>
+        public bool ExecuteFailed { get; set; }
+
+        /// <summary>Counter Stance, on request: set when this outcome's own Target (the one taking damage, not Attacker) had an active Counter Stance buff and struck back reflexively. The Move used for that counter-attack and its own resolved AttackOutcome, so Game1 can animate/log it as a follow-up - AttackResolver has no UI of its own to do that directly. Null/null for a hit that didn't trigger one.</summary>
+        public Move CounterAttackMove { get; set; }
+        public AttackOutcome CounterAttackOutcome { get; set; }
+
+        /// <summary>Disarm: the Target's own EquippedWeapon, just removed from its Inventory by a successful disarm - Game1.ApplyDisarms turns this into a real Combat.DroppedItem on the ground (AttackResolver has no map/dropped-item state of its own to touch). Null if nothing was disarmed.</summary>
+        public Weapon DisarmedWeapon { get; set; }
+
+        /// <summary>Disarm: true = either the STR-based chance roll failed, or the target had no weapon equipped to begin with - distinct from a miss, since the hit itself still landed.</summary>
+        public bool DisarmFailed { get; set; }
+
         /// <summary>True if this hit came from a chain jump (Chain Lightning) rather than the primary target.</summary>
         public bool Chained { get; set; }
 
@@ -94,7 +110,8 @@ namespace SagesOfOzvaram.Combat
         /// validates, so it never goes negative.
         /// </summary>
         public static List<AttackOutcome> Resolve(BaseUnit attacker, BaseUnit primaryTarget, Move move,
-            Weapon sourceWeapon, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, HexDirection? aimDirection = null)
+            Weapon sourceWeapon, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, HexDirection? aimDirection = null,
+            (int col, int row)? pathStartHex = null, bool isCounterAttack = false)
         {
             attacker.SpendAP(attacker.GetEffectiveAPCost(move, sourceWeapon));
             attacker.CurrentMP = Math.Max(0, attacker.CurrentMP - move.MPCost);
@@ -113,7 +130,9 @@ namespace SagesOfOzvaram.Combat
             var unitsSnapshot = allUnits as IList<BaseUnit> ?? allUnits.ToList();
 
             List<BaseUnit> targets;
-            if (move.HitsCone && aimDirection.HasValue)
+            if (move.HitsPathRadius > 0 && pathStartHex.HasValue)
+                targets = GetPathTargets(attacker, pathStartHex.Value, move, sourceWeapon, grid, unitsSnapshot);
+            else if (move.HitsCone && aimDirection.HasValue)
                 targets = GetConeTargets(attacker, move, sourceWeapon, aimDirection.Value, grid, unitsSnapshot);
             else if (move.HitsAllAdjacent)
                 targets = GetAdjacentTargets(attacker, grid, unitsSnapshot);
@@ -144,7 +163,7 @@ namespace SagesOfOzvaram.Combat
                 targets = new List<BaseUnit>();
             }
             foreach (var target in targets)
-                outcomes.Add(ResolveAgainst(attacker, target, move, sourceWeapon, grid, map, unitsSnapshot));
+                outcomes.Add(ResolveAgainst(attacker, target, move, sourceWeapon, grid, map, unitsSnapshot, isCounterAttack: isCounterAttack));
 
             if (move.Chains && outcomes.Count == 1 && outcomes[0].Hit)
                 outcomes.AddRange(ResolveChain(attacker, outcomes[0].Target, move, sourceWeapon, grid, map, unitsSnapshot));
@@ -330,6 +349,43 @@ namespace SagesOfOzvaram.Combat
             return allUnits.Where(u => u != attacker && u.IsAlive && coneHexes.Contains(grid.WorldToHex(u.Position))).ToList();
         }
 
+        /// <summary>
+        /// Whirlwind's own target list (Move.HitsPathRadius): every living unit (any team, same
+        /// "no filter" rule every other AoE shape uses) within the path's radius of the
+        /// straight-line path from `startHex` (where the dash began, by the time this runs the
+        /// caster has already arrived at its CURRENT position - see Game1.ExecuteWhirlwind) to
+        /// here - the same hex-corridor "dilate the line by its own immediate neighbors" trick
+        /// Piercing Shot's own PathChecker uses, just repeated once per radius step instead of
+        /// exactly once (radius 1 = PathChecker's own proven 3-hexes-wide corridor). Includes
+        /// startHex itself (GetHexesOnLineThroughTarget excludes the origin by construction) so a
+        /// unit standing right where the spin began is caught too. Caster excluded.
+        ///
+        /// The radius used is the GREATER of Move.HitsPathRadius and sourceWeapon's own reach
+        /// (the longest Range among its Attacks), on request: "if the warrior has a sword with a
+        /// range of 2, the whirlwind should extend its range so that it goes by 2 from the
+        /// warrior's path." A normal 1-range weapon (or none equipped) leaves HitsPathRadius
+        /// untouched; a longer-reaching one widens the corridor to match, so the spin always
+        /// covers at least as far as the weapon itself could actually strike.
+        /// </summary>
+        private static List<BaseUnit> GetPathTargets(BaseUnit attacker, (int col, int row) startHex, Move move, Weapon sourceWeapon, HexGrid grid, IList<BaseUnit> allUnits)
+        {
+            var endHex = grid.WorldToHex(attacker.Position);
+            int distance = grid.GetDistance(startHex.col, startHex.row, endHex.col, endHex.row);
+
+            var corridor = new HashSet<(int col, int row)> { startHex };
+            if (distance > 0)
+                corridor.UnionWith(grid.GetHexesOnLineThroughTarget(startHex.col, startHex.row, endHex.col, endHex.row, distance));
+
+            int weaponRange = sourceWeapon != null && sourceWeapon.Attacks.Count > 0 ? sourceWeapon.Attacks.Max(a => a.Range) : 0;
+            int radius = Math.Max(move.HitsPathRadius, weaponRange);
+            for (int i = 0; i < radius; i++)
+                foreach (var hex in corridor.ToList())
+                    foreach (var neighbor in grid.GetNeighbors(hex.col, hex.row))
+                        corridor.Add(neighbor);
+
+            return allUnits.Where(u => u != attacker && u.IsAlive && corridor.Contains(grid.WorldToHex(u.Position))).ToList();
+        }
+
         /// <summary>Multi-hit: roll how many hits, then resolve each against `target` with its own damage variance roll. Stops once the target is down.</summary>
         private static List<AttackOutcome> ResolveMultiHit(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
             HexGrid grid, Map map, IList<BaseUnit> allUnits)
@@ -437,9 +493,12 @@ namespace SagesOfOzvaram.Combat
             return outcomes;
         }
 
+        /// <summary>How far away a ranged attacker can still be and have Counter Stance leap to meet it, on request: "If taking damage from a RANGED attack within 4 tiles, the warrior leaps towards the attacker."</summary>
+        private const int CounterStanceLeapRange = 4;
+
         private static AttackOutcome ResolveAgainst(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
             HexGrid grid, Map map, IList<BaseUnit> allUnits, float damageMultiplier = 1f, bool unavoidable = false,
-            float? statusChanceOverride = null, KnockbackOverride knockback = null)
+            float? statusChanceOverride = null, KnockbackOverride knockback = null, bool isCounterAttack = false)
         {
             unavoidable |= move.Unavoidable;
             var outcome = new AttackOutcome { Target = target };
@@ -483,6 +542,61 @@ namespace SagesOfOzvaram.Combat
             }
 
             outcome.Hit = true;
+
+            // Disarm, reworked on request ("cause the target to drop whatever weapon they have
+            // equipped... only if the target's STR is lower than the caster, should it be
+            // guaranteed. If the STR is equal, there should be a 95% chance... the higher the
+            // target's STR is over the caster's, the chance goes lower... 20 or more, the chance
+            // should be 1%, and then remain at 1%"): a chance roll, not a damage formula - linear
+            // from 95% at equal STR down to 1% at a 20-point (or greater) STR deficit, guaranteed
+            // below that. No weapon equipped at all is an automatic failure, same message as a
+            // failed roll - either way, nothing to disarm.
+            if (move.DisarmsOnHit)
+            {
+                var weaponToDisarm = target.EquippedWeapon;
+                int strDiff = weaponToDisarm != null ? target.EffectiveStrength - attacker.EffectiveStrength : 0;
+                float disarmChance = strDiff < 0 ? 1f : strDiff == 0 ? 0.95f : 0.95f - Math.Min(strDiff, 20) / 20f * 0.94f;
+
+                if (weaponToDisarm == null || !Dice.Chance(Rng, disarmChance, $"{attacker.Name} {move.Name} disarms {target.Name}"))
+                {
+                    outcome.DisarmFailed = true;
+                    return outcome;
+                }
+
+                target.RemoveFromInventory(weaponToDisarm);
+                outcome.DisarmedWeapon = weaponToDisarm;
+                target.ApplyAfflictionPlacementAggro(attacker);
+                return outcome;
+            }
+
+            // Execute, on request: a binary HP-threshold check, not a damage formula - either the
+            // target dies outright (BaseUnit.Kill, bypassing DEF/RES/Guarded/Shield Wall/Mana
+            // Shield entirely - "simply kill") or the whole move fails with no effect at all.
+            // Still runs the normal aggro/fainted/leveling side effects a real kill would, just
+            // without ever touching GetDamageBreakdown/TakeDamage/crit - there's no number here.
+            if (move.ExecutesBelowHPPercent > 0f)
+            {
+                bool executes = target.EffectiveMaxHP > 0 && target.HP <= target.EffectiveMaxHP * move.ExecutesBelowHPPercent;
+                if (!executes)
+                {
+                    outcome.ExecuteFailed = true;
+                    return outcome;
+                }
+
+                int killDamage = target.HP;
+                target.Kill();
+                outcome.Executed = true;
+                outcome.Damage = killDamage;
+                target.ApplyDamageAggro(attacker, outcome.Damage);
+                outcome.TargetFainted = target.IsFainted;
+                if (killDamage > 0 && !target.IsAlive && target.Factions.Contains(Faction.Wild))
+                {
+                    var credited = attacker.Owner ?? attacker;
+                    credited.LevelUp();
+                    outcome.LeveledUpUnit = credited;
+                }
+                return outcome;
+            }
 
             bool crit = guaranteedHitAndCrit || move.IsGuaranteedCrit(isBackstab)
                 || Dice.Chance(Rng, move.CritChance, $"{attacker.Name} {move.Name} crits {target.Name}");
@@ -654,6 +768,48 @@ namespace SagesOfOzvaram.Combat
 
             if (move.AttackerAdvanceTiles > 0)
                 ApplyAdvance(attacker, target, move, grid, map, allUnits);
+
+            // Counter Stance, on request: "if taking damage from a MELEE source, attacks with
+            // equipped weapon, with a slight STR bonus; if taking damage from a RANGED attack
+            // within 4 tiles, the warrior leaps towards the attacker, and attacks with weapon,
+            // with a slight STR [bonus]." isCounterAttack guards the counter-attack ITSELF from
+            // triggering a further counter (two Countering units trading hits would otherwise
+            // ping-pong forever) - at most one retaliation per hit, ever. Positions/distance are
+            // read fresh here, AFTER this hit's own knockback/advance above have already moved
+            // people, so the leap check always reflects where everyone actually ended up.
+            if (!isCounterAttack && outcome.Damage > 0 && target.IsAlive && attacker != null && attacker.IsAlive && attacker != target)
+            {
+                var counterStance = target.StatusEffects.FirstOrDefault(e => e.IsCounterStance);
+                if (counterStance != null)
+                {
+                    var atkHex = grid.WorldToHex(attacker.Position);
+                    var defHex = grid.WorldToHex(target.Position);
+                    int dist = grid.GetDistance(defHex.col, defHex.row, atkHex.col, atkHex.row);
+
+                    bool withinReach = move.AttackType == AttackType.Melee || dist <= CounterStanceLeapRange;
+                    if (withinReach)
+                    {
+                        if (move.AttackType != AttackType.Melee && dist > 1)
+                        {
+                            var leap = new Move("Counter Stance Leap", "", apCost: 0, mpCost: 0, range: 1,
+                                baseAccuracy: 1f, baseDamage: 0, attackerAdvanceTiles: dist - 1) { AttackType = AttackType.Melee };
+                            ApplyAdvance(target, attacker, leap, grid, map, allUnits);
+                        }
+
+                        var counterMove = new Move("Counter Stance", "A reflexive strike.",
+                            apCost: 0, mpCost: 0, range: 1, baseAccuracy: 0.9f, baseDamage: 0,
+                            strengthDivisor: 8f, weaponDamagePercent: 1f, damageType: DamageType.Sharp)
+                            { AttackType = AttackType.Melee };
+
+                        var counterOutcomes = Resolve(target, attacker, counterMove, target.EquippedWeapon, grid, map, allUnits, isCounterAttack: true);
+                        if (counterOutcomes.Count > 0)
+                        {
+                            outcome.CounterAttackMove = counterMove;
+                            outcome.CounterAttackOutcome = counterOutcomes[0];
+                        }
+                    }
+                }
+            }
 
             return outcome;
         }

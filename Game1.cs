@@ -2502,6 +2502,51 @@ namespace SagesOfOzvaram
             }
         }
 
+        /// <summary>
+        /// Counter Stance, on request: for every outcome that triggered a reflexive counter-
+        /// attack (AttackOutcome.CounterAttackOutcome - set by AttackResolver.ResolveAgainst,
+        /// which has no UI of its own to do this directly), animate and log it as a follow-up.
+        /// Called right after AttackResolver.Resolve returns, from every call site, since the
+        /// countering unit could be on either side of any of them (a player's own attack landing
+        /// on an AI with Counter Stance up, an AI's attack landing on the player, or even one of
+        /// Teleport Strike/Whirlwind/Charge's own radius/path hits catching a Countering unit).
+        /// </summary>
+        private void ShowCounterAttacks(List<AttackOutcome> outcomes)
+        {
+            foreach (var outcome in outcomes)
+            {
+                if (outcome.CounterAttackOutcome == null)
+                    continue;
+
+                var counterAttacker = outcome.Target;
+                var counterOutcomes = new List<AttackOutcome> { outcome.CounterAttackOutcome };
+                SpawnAttackAnimations(counterAttacker, outcome.CounterAttackMove, counterOutcomes);
+                StartKnockbackTosses(counterOutcomes);
+                ShowCombatMessage(BuildCombatLogMessage(counterAttacker, outcome.CounterAttackMove, counterOutcomes),
+                    BuildDamageCalcLines(outcome.CounterAttackMove, counterOutcomes));
+            }
+        }
+
+        /// <summary>
+        /// Disarm, on request ("weapons should count as items... which SHOULD add that item to
+        /// the map, which can be picked up by another unit"): for every outcome that actually
+        /// knocked a weapon loose (AttackOutcome.DisarmedWeapon - set by AttackResolver.
+        /// ResolveAgainst, which has no map/dropped-item state of its own to touch), drop it at
+        /// the disarmed unit's own feet as a real Combat.DroppedItem, same ground-pickup system
+        /// (and "Pick Up" Action) a slain beast's Meat already uses. Called right after
+        /// AttackResolver.Resolve returns, from every call site, same reasoning ShowCounterAttacks
+        /// already follows.
+        /// </summary>
+        private void ApplyDisarms(List<AttackOutcome> outcomes)
+        {
+            foreach (var outcome in outcomes)
+            {
+                if (outcome.DisarmedWeapon == null)
+                    continue;
+                _droppedItems.Add(new DroppedItem(outcome.DisarmedWeapon, outcome.Target.Position));
+            }
+        }
+
         private void EnsurePlayerHandInitialized()
         {
             if (_playerUnit == null)
@@ -2960,10 +3005,14 @@ namespace SagesOfOzvaram
 
         /// <summary>
         /// The "Pick Up" Action (see TurnMenuBuilder): spends BaseUnit.PickUpAPCost (1) to grab
-        /// whichever dropped ConsumableItem on `unit`'s own tile or one tile away is reachable
-        /// AND has item-box room (BaseUnit.CanCarryConsumable) - the menu option itself already
-        /// guarantees at least one such item exists, so this just finds and takes the first one
-        /// (nearest tile first, i.e. the unit's own tile before any neighbor). Shared by the
+        /// whichever dropped item (a ConsumableItem, or - on request, "weapons should count as
+        /// items... which SHOULD add that item to the map, which can be picked up by another
+        /// unit" - a Weapon, e.g. one Disarm just knocked loose) on `unit`'s own tile or one tile
+        /// away is reachable AND has item-box room (BaseUnit.CanCarryConsumable/CanCarryWeapon) -
+        /// the menu option itself already guarantees at least one such item exists, so this just
+        /// finds and takes the first one (nearest tile first, i.e. the unit's own tile before any
+        /// neighbor). A picked-up Weapon goes through the normal TryAddToInventory (auto-equips
+        /// if this is the unit's first weapon, same as finding one any other way). Shared by the
         /// player (ConfirmTurnMenuSelection) - AI doesn't use this yet, same documented scope cut
         /// as spell-card casting in RunHeroAI.
         /// </summary>
@@ -2971,22 +3020,27 @@ namespace SagesOfOzvaram
         {
             if (!unit.CanPickUpItems)
                 return;
+
+            bool CanCarry(DroppedItem d) => (d.Item is ConsumableItem ci && unit.CanCarryConsumable(ci))
+                || (d.Item is Weapon w && unit.CanCarryWeapon(w));
+
             var unitHex = _hexGrid.WorldToHex(unit.Position);
             var pickup = specific != null
-                ? (_droppedItems.Contains(specific) && specific.Item is ConsumableItem sci && unit.CanCarryConsumable(sci)
-                   && unit.CurrentAP >= BaseUnit.PickUpAPCost ? specific : null)
+                ? (_droppedItems.Contains(specific) && CanCarry(specific) && unit.CurrentAP >= BaseUnit.PickUpAPCost ? specific : null)
                 : _droppedItems
-                .Where(d => d.Item is ConsumableItem ci && unit.CanCarryConsumable(ci))
+                .Where(CanCarry)
                 .OrderBy(d => _hexGrid.GetDistance(unitHex.col, unitHex.row, _hexGrid.WorldToHex(d.Position).col, _hexGrid.WorldToHex(d.Position).row))
                 .FirstOrDefault(d => _hexGrid.GetDistance(unitHex.col, unitHex.row, _hexGrid.WorldToHex(d.Position).col, _hexGrid.WorldToHex(d.Position).row) <= 1);
             if (pickup == null)
                 return;
 
-            var consumable = (ConsumableItem)pickup.Item;
             unit.SpendAP(BaseUnit.PickUpAPCost);
-            unit.AddConsumable(consumable);
+            if (pickup.Item is Weapon weapon)
+                unit.TryAddToInventory(weapon);
+            else
+                unit.AddConsumable((ConsumableItem)pickup.Item);
             _droppedItems.Remove(pickup);
-            ShowCombatMessage($"{unit.Name} picks up {consumable.Name}.");
+            ShowCombatMessage($"{unit.Name} picks up {pickup.Item.Name}.");
         }
 
         /// <summary>
@@ -4032,6 +4086,8 @@ namespace SagesOfOzvaram
             StartKnockbackTosses(outcomes);
             ShowCombatMessage(BuildCombatLogMessage(aiUnit, move, outcomes), BuildDamageCalcLines(move, outcomes));
             ApplyGrantedCards(aiUnit, outcomes);
+            ShowCounterAttacks(outcomes);
+            ApplyDisarms(outcomes);
             return true;
         }
 
@@ -5677,7 +5733,7 @@ namespace SagesOfOzvaram
                 return false;
 
             return move.BaseDamage > 0 || move.DamagePerTargetMP > 0f || move.DamageByTargetAggro != null || (move.Range > 0 && move.InflictsStatusEffect != null)
-                || move.WeaponAttackMultiplier > 0f;
+                || move.WeaponAttackMultiplier > 0f || move.ExecutesBelowHPPercent > 0f || move.DisarmsOnHit;
         }
 
         /// <summary>
@@ -6534,6 +6590,56 @@ namespace SagesOfOzvaram
                 RemoveCardFromHand(_pendingSpellCard);
 
             CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Cast IsAreaAggroGeneration (Challenging Roar): no targeting step at all - pays AP/MP
+        /// and immediately raises every living enemy/neutral unit within Range's aggro toward the
+        /// caster by Move.AreaAggroGeneration, the AoE counterpart to Taunt's single-target
+        /// AggroGeneration. Always succeeds, same as Taunt, even against targets with 0 aggro
+        /// already - refuses outright only if nothing's actually in range to roar at.
+        /// </summary>
+        private void CastChallengingRoar(SpellCard card)
+        {
+            var move = card.Effect;
+            int apCost = _playerUnit.GetEffectiveAPCost(move, null);
+            if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {move.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = move.GetEffectiveRange(_playerUnit, null);
+            var targets = _units.Where(u => u.IsAlive && GetTeamRoot(u) != GetTeamRoot(_playerUnit)
+                    && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
+                .ToList();
+
+            if (targets.Count == 0)
+            {
+                ShowCombatMessage($"No enemy or neutral unit in range for {move.Name}.");
+                return;
+            }
+
+            _playerUnit.SpendAP(apCost);
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - move.MPCost);
+
+            foreach (var target in targets)
+            {
+                int before = target.GetAggro(_playerUnit);
+                target.AddAggro(_playerUnit, move.AreaAggroGeneration);
+                int after = target.GetAggro(_playerUnit);
+                GameLogger.Log($"[aggro] {_playerUnit.Name} casts {move.Name}: {target.Name}'s aggro {before} -> {after}");
+                _activeHitReactions.Add(new ActiveHitReaction
+                {
+                    Target = target, Duration = 0.6f, NudgeDirection = Vector2.Zero, NudgeScale = 0f,
+                    Tint = new Color(255, 120, 80),
+                });
+            }
+
+            ShowCombatMessage($"{_playerUnit.Name} lets out {move.Name}, demanding the attention of {targets.Count} nearby {(targets.Count == 1 ? "unit" : "units")}!");
+
+            RemoveCardFromHand(card);
         }
 
         /// <summary>
@@ -7814,6 +7920,8 @@ namespace SagesOfOzvaram
                     CastBlinkSpell(spellCard);
                 else if (spellCard.Effect.IsHealAura)
                     CastHealAura(spellCard);
+                else if (spellCard.Effect.IsShieldWallAura)
+                    CastShieldWallAura(spellCard);
                 else if (spellCard.Effect.IsAllyShield)
                     CastAllyShield(spellCard);
                 else if (spellCard.Effect.IsBeastBond)
@@ -7824,6 +7932,8 @@ namespace SagesOfOzvaram
                     CastAggroReduction(spellCard);
                 else if (spellCard.Effect.IsAggroGeneration)
                     CastAggroGeneration(spellCard);
+                else if (spellCard.Effect.IsAreaAggroGeneration)
+                    CastChallengingRoar(spellCard);
                 else if (spellCard.Effect.IsBodyGuard)
                     CastBodyGuard(spellCard);
                 else if (spellCard.Effect.IsCleanse)
@@ -7932,6 +8042,8 @@ namespace SagesOfOzvaram
             StartKnockbackTosses(outcomes);
             ShowCombatMessage(BuildCombatLogMessage(_playerUnit, _pendingMove, outcomes), BuildDamageCalcLines(_pendingMove, outcomes));
             ApplyGrantedCards(_playerUnit, outcomes);
+            ShowCounterAttacks(outcomes);
+            ApplyDisarms(outcomes);
 
             // A spell cast successfully - consume it from the hand, same as any card play.
             if (_pendingSpellCard != null)
@@ -8233,6 +8345,16 @@ namespace SagesOfOzvaram
                         return $"{prefix}, missing {o.Target.Name}";
                     return $"{prefix}, hitting {o.Target.Name} for {o.Damage}{(o.Crit ? " (crit!)" : "")}{(o.TargetFainted ? " - fainted!" : "")}";
                 }
+
+                if (o.ExecuteFailed)
+                    return $"fails to execute {o.Target.Name} - not weak enough";
+                if (o.Executed)
+                    return $"executes {o.Target.Name}!";
+
+                if (o.DisarmFailed)
+                    return $"fails to disarm {o.Target.Name}";
+                if (o.DisarmedWeapon != null)
+                    return $"disarms {o.Target.Name}, knocking their {o.DisarmedWeapon.Name} to the ground!";
 
                 string verb = o.Chained ? "chained to" : o.HitNumber > 0 ? $"bolt {o.HitNumber} hit" : "hit";
                 if (!o.Hit)
@@ -10223,10 +10345,12 @@ namespace SagesOfOzvaram
             if (effect.BlocksFamilies != null)
                 foreach (var family in effect.BlocksFamilies)
                     parts.Add($"immune to {family}");
+            if (effect.GrantsMovementImpairmentImmunity) parts.Add("immune to movement-limiting effects");
             if (effect.ZeroesEvasion) parts.Add($"-{unit.Evasion} EVA");
             if (effect.HealPercentMaxHPPerTurn > 0f) parts.Add($"heals {effect.HealPercentMaxHPPerTurn * 100f:0}% max HP/turn");
             if (effect.DamageTakenReductionPercent > 0f) parts.Add($"-{effect.DamageTakenReductionPercent * 100f:0}% damage taken");
             if (effect.HealAuraRadius > 0) parts.Add($"heals allies within {effect.HealAuraRadius} tiles {effect.HealAuraAmount} HP each turn");
+            if (effect.ShieldWallAuraRadius > 0) parts.Add($"shields allies within {effect.ShieldWallAuraRadius} tiles -{effect.ShieldWallReductionPercent * 100f:0}% dmg taken, until your next turn");
             if (effect.UpkeepMP > 0) parts.Add($"{effect.UpkeepMP} MP/turn");
             if (effect.TurnStartEndHeal > 0) parts.Add($"+{effect.TurnStartEndHeal}{(effect.TurnStartEndHealType.HasValue ? " " + effect.TurnStartEndHealType.Value : "")} HP at turn start and end");
             if (effect.DamagePercentMaxHPPerTick > 0f) parts.Add($"-{effect.DamagePercentMaxHPPerTick * 100f:0}% HP/turn");
@@ -10896,6 +11020,8 @@ namespace SagesOfOzvaram
         {
             if (move.IsHealAura)
                 return $"+{move.GetHealAuraAmount(caster)}";
+            if (move.IsShieldWallAura)
+                return $"-{move.ShieldWallReductionPercent * 100f:0}%";
             if (move.DamageByTargetAggro != null)
                 return $"{move.DamageByTargetAggro.Min()}-{move.DamageByTargetAggro.Max()}";
             // Mighty Slash (WeaponAttackMultiplier) needs a real weapon to show any number at
@@ -10920,6 +11046,8 @@ namespace SagesOfOzvaram
         {
             if (move.IsHealAura)
                 return $"Heal: HP restored to you and every ally within {move.HealAuraRadius} tiles at the start of each of your turns while active.";
+            if (move.IsShieldWallAura)
+                return $"Damage reduction: you and every ally within {move.ShieldWallAuraRadius} tiles take this much less damage from everything, until your next turn.";
             if (move.DamageByTargetAggro != null)
                 return "Damage: depends on the target's aggression toward you - the angrier it is, the harder this hits.";
             Weapon previewWeapon = (move.WeaponDamagePercent > 0f || move.WeaponAttackMultiplier > 0f) ? _playerUnit.EquippedWeapon : null;

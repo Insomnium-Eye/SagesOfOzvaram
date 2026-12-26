@@ -9,7 +9,7 @@ namespace SagesOfOzvaram.Combat
     /// so every one of those has RequiredClass null and shows up for every class's hand. Numbers
     /// are first-pass placeholders pending a balance pass, same as everywhere else. Several of
     /// these (Meditate's stacking/interrupt, Forced Sleep's wake condition, Conjure Potions'
-    /// item creation, Execute's low-HP bonus, Summon Blade/Shield's granted equipment, ...)
+    /// item creation, Execute's low-HP bonus, ...)
     /// describe mechanics with no execution system behind them yet - see Move.cs's non-attack
     /// fields for what IS captured as real data (heal amounts, granted AP, status duration)
     /// versus what's still prose-only.
@@ -688,106 +688,272 @@ namespace SagesOfOzvaram.Combat
             { AttackType = AttackType.Melee, WeaponAttackMultiplier = 1.5f },
             "imgs/Cards/Spells/MightySlash_CardArt");
 
-        public static readonly SpellCard SummonBlade = new SpellCard(
-            "Summon Blade",
-            "Conjures a spectral blade into the caster's hand for the rest of the encounter, granting a bonus STR-scaled attack even if unarmed.",
+        /// <summary>
+        /// Replaces Summon Blade, on request: "these two are items that will be regularly
+        /// equipped to the warrior, and go against his design philosophy [tanky brawler, forces
+        /// enemies to attack it, guards and occasionally buffs teammates]." The AoE counterpart
+        /// to Taunt (Session 69) - same AggroGeneration mechanism, no targeting step, hits every
+        /// enemy/neutral unit within Range at once instead of one chosen target - see
+        /// Move.AreaAggroGeneration/Game1.CastChallengingRoar. 4 aggro per target (vs. Taunt's 7
+        /// to one) is a judgment call, lower per-target since it can hit many at once.
+        /// </summary>
+        public static readonly SpellCard ChallengingRoar = new SpellCard(
+            "Challenging Roar",
+            "Let out a roar that demands the attention of every enemy and neutral unit within range, generating aggression from each of them toward the warrior at once.",
             HeroClass.Warrior,
-            new Move("Summon Blade", "Will a weapon into being from raw discipline.",
-                apCost: 1, mpCost: 4, range: 0, baseAccuracy: 1f, baseDamage: 0),
-            "imgs/Cards/Spells/SummonBlade_CardArt");
+            new Move("Challenging Roar", "Make yourself impossible for anyone nearby to ignore.",
+                apCost: 1, mpCost: 3, range: 3, baseAccuracy: 1f, baseDamage: 0)
+            { AreaAggroGeneration = 4 },
+            "imgs/Cards/Spells/ChallengingRoar_CardArt");
 
-        public static readonly SpellCard SummonShield = new SpellCard(
-            "Summon Shield",
-            "Conjures a spectral shield, granting the caster's Guard stance a bonus as if wielding a real shield.",
+        /// <summary>
+        /// Replaces Summon Shield, on request (see ChallengingRoar's own doc comment for why).
+        /// "DEF/RES scale up the LOWER your current HP% is" - a self buff read live off current
+        /// HP rather than a fixed number, so it grows (and shrinks, if healed) automatically as
+        /// the fight goes on - see Move.LastStandMaxDefResBonus/StatusEffect.
+        /// LastStandMaxDefResBonus/BaseUnit.GetLastStandBonus. +20 DEF/+20 RES at 0 HP, scaling
+        /// linearly down to +0 at full HP, is a judgment call (no numbers were specified).
+        /// </summary>
+        public static readonly SpellCard LastStand = new SpellCard(
+            "Last Stand",
+            "For 3 turns, gain the Last Stand buff: your DEF and RES rise the more hurt you are, up to +20 each at the brink of death.",
             HeroClass.Warrior,
-            new Move("Summon Shield", "A shield of pure discipline, held in an empty hand.",
-                apCost: 1, mpCost: 4, range: 0, baseAccuracy: 1f, baseDamage: 0),
-            "imgs/Cards/Spells/SummonShield_CardArt");
+            new Move("Last Stand", "Refuse to go down without a fight.",
+                apCost: 1, mpCost: 3, range: 0, baseAccuracy: 1f, baseDamage: 0,
+                statusDurationTurns: 3)
+            { LastStandMaxDefResBonus = 20f },
+            "imgs/Cards/Spells/LastStand_CardArt");
 
-        public static readonly SpellCard ConjureArmor = new SpellCard(
-            "Conjure Armor",
-            "Conjures a temporary set of magical armor: +DEF/+RES for 3 turns. A placeholder for the real armor system planned later.",
+        /// <summary>
+        /// Renamed from Conjure Armor, on request: a magical-armor name didn't fit a brawler who
+        /// just grits through hits, no conjuring involved. Also a full rework, not just a rename
+        /// - the old version's `inflictsStatusEffect: "Conjured Armor"` had no case in
+        /// AttackResolver.InflictMoveStatusEffect's switch (the same unwired-fluff gap several
+        /// other cards had before their own reworks), so it granted no real DEF/RES at all. Now
+        /// a plain flat stat buff via the existing defenseBuff/resistanceBuff self-utility
+        /// mechanism Brace already uses (BaseUnit.ApplyBuff, folded into TotalDefense/
+        /// TotalResistance) - no new mechanism needed. +6 DEF/+6 RES for 3 turns is a judgment
+        /// call (no numbers were specified) - between Brace's +4/+4 for 1 turn and Last Stand's
+        /// up-to-+20/+20, a mid-tier flat version of the same DEF/RES buff shape.
+        /// </summary>
+        public static readonly SpellCard JuggernautsResolve = new SpellCard(
+            "Juggernaut's Resolve",
+            "Grit your teeth and tense every muscle: +6 DEF/+6 RES for 3 turns.",
             HeroClass.Warrior,
-            new Move("Conjure Armor", "Plate yourself in force made solid.",
+            new Move("Juggernaut's Resolve", "Nothing gets through if you refuse to let it.",
                 apCost: 1, mpCost: 5, range: 0, baseAccuracy: 1f, baseDamage: 0,
-                inflictsStatusEffect: "Conjured Armor", statusDurationTurns: 3),
-            "imgs/Cards/Spells/ConjureArmor_CardArt");
+                inflictsStatusEffect: "Juggernaut's Resolve", statusDurationTurns: 3,
+                defenseBuff: 6, resistanceBuff: 6),
+            "imgs/Cards/Spells/JuggernautsResolve_CardArt");
 
+        /// <summary>
+        /// Reworked, on request: "a short, but very strong damage mitigator for the caster and
+        /// all allies within 3 tiles. It should reduce all incoming damage by 50% until the
+        /// start of the warrior's next turn... act like an aura, like the cleric's aura spells,
+        /// following the warrior wherever he goes." The old version was fluff only - its own
+        /// `inflictsStatusEffect: "Shield Walled"` had no case in
+        /// AttackResolver.InflictMoveStatusEffect's switch, the same unwired-fluff gap several
+        /// other cards had before their own reworks. Now a real damage-reduction aura
+        /// (Move.ShieldWallAuraRadius/ShieldWallReductionPercent, Game1.ShieldWallAura.cs) - no
+        /// targeting step, range 0 like every other self-centered aura, reaches the caster's
+        /// whole team within 3 tiles (up from the old adjacent-only reach) and follows the
+        /// caster around in real time exactly like Halo of Tez's own heal aura. 6 MP (up from
+        /// the old 3) is a judgment call reflecting how strong a flat 50% team-wide reduction
+        /// is, even for only 1 turn.
+        /// </summary>
         public static readonly SpellCard ShieldWall = new SpellCard(
             "Shield Wall",
-            "Every adjacent ally gains +DEF for 2 turns.",
+            "Raise a protective aura: you and every ally within 3 tiles take 50% less damage from everything, until the start of your next turn. Follows you as you move.",
             HeroClass.Warrior,
-            new Move("Shield Wall", "Form a wall nothing gets through.",
-                apCost: 1, mpCost: 3, range: 1, baseAccuracy: 1f, baseDamage: 0,
-                hitsAllAdjacent: true, targetsAllies: true,
-                inflictsStatusEffect: "Shield Walled", statusDurationTurns: 2),
+            new Move("Shield Wall", "Nothing gets through while the wall holds.",
+                apCost: 1, mpCost: 6, range: 0, baseAccuracy: 1f, baseDamage: 0)
+            { ShieldWallAuraRadius = 3, ShieldWallReductionPercent = 0.5f },
             "imgs/Cards/Spells/ShieldWall_CardArt");
 
+        /// <summary>
+        /// Reworked again, on request - the first rework (a stationary AoE using
+        /// Move.WeaponAttackMultiplier) wasn't what was wanted: "Whirwind should allow the caster
+        /// to select a tile within a medium range. The caster will then 'spin' towards that
+        /// target, dealing damage... to anything within a radius of the path, based on the
+        /// weapon equipped." Now a skill-shot (Move.TargetsTile, range 4 - "medium") that dashes
+        /// the caster in a straight line toward the picked tile (Game1.ExecuteWhirlwind, same
+        /// movement rule Teleport Strike/Leap/Mercy Reach already use - passing through every
+        /// tile on the way, cut short by an obstruction) and hits every living unit within 1 hex
+        /// of the ACTUAL path traveled (Move.HitsPathRadius, AttackResolver.GetPathTargets - the
+        /// same hex-corridor-dilation trick Piercing Shot's own PathChecker uses). Damage is the
+        /// normal WeaponDamagePercent/StrengthDivisor formula ("based on the weapon equipped,
+        /// plus slight STR scaling") - the exact same shape and numbers Arrow Rain already uses
+        /// (0.5 of the weapon's power, STR/8), no RequiredWeaponTypes gate this time since the
+        /// request doesn't call for one, just whatever's actually equipped.
+        /// </summary>
         public static readonly SpellCard Whirlwind = new SpellCard(
             "Whirlwind",
-            "Spin with weapon extended, striking every adjacent enemy at once.",
+            "Pick a tile within medium range and spin toward it in a straight line, striking everything near the path for a slice of your weapon's power plus a little Strength.",
             HeroClass.Warrior,
-            new Move("Whirlwind", "A spinning arc of steel.",
-                apCost: 1, mpCost: 3, range: 1, baseAccuracy: 0.85f, baseDamage: 6,
-                strengthDivisor: 3f, damageType: DamageType.Sharp, hitsAllAdjacent: true) { AttackType = AttackType.Melee },
+            new Move("Whirlwind", "A spinning arc of steel, carried forward.",
+                apCost: 1, mpCost: 3, range: 4, baseAccuracy: 0.85f, baseDamage: 0,
+                strengthDivisor: 8f, damageType: DamageType.Sharp, weaponDamagePercent: 0.5f)
+            { AttackType = AttackType.Melee, TargetsTile = true, RequiresUnoccupiedTile = true, HitsPathRadius = 1 },
             "imgs/Cards/Spells/Whirlwind_CardArt");
 
+        /// <summary>
+        /// Reworked, on request: "It should simply kill anything at or below 10% of their
+        /// maximum health, fails otherwise. 1-tile range." The old version was fluff only - its
+        /// own "deals double damage against targets below 25% HP" had nothing checking target
+        /// HP% for a damage multiplier, the same unwired-fluff gap several other cards had before
+        /// their own reworks. Now a binary HP-threshold kill (Move.ExecutesBelowHPPercent,
+        /// AttackResolver.ResolveAgainst's own dedicated branch) - no damage formula, no crit, no
+        /// DEF/RES, just "dies outright, or nothing happens." Unavoidable (always connects -
+        /// ignores ACC/EVA entirely), since the request's own "fails otherwise" already reads as
+        /// the ONLY way this move can fail; a separate miss roll on top would be a second,
+        /// unrequested failure condition.
+        /// </summary>
         public static readonly SpellCard Execute = new SpellCard(
             "Execute",
-            "A finishing blow - deals double damage against targets below 25% HP.",
+            "A finishing blow: instantly kills a target at or below 10% of its maximum HP. Fails outright otherwise.",
             HeroClass.Warrior,
             new Move("Execute", "End it.",
-                apCost: 1, mpCost: 3, range: 1, baseAccuracy: 0.85f, baseDamage: 5,
-                strengthDivisor: 3f, damageType: DamageType.Sharp) { AttackType = AttackType.Melee },
+                apCost: 1, mpCost: 3, range: 1, baseAccuracy: 1f, baseDamage: 0,
+                damageType: DamageType.Sharp, unavoidable: true)
+            { AttackType = AttackType.Melee, ExecutesBelowHPPercent = 0.10f },
             "imgs/Cards/Spells/Execute_CardArt");
 
+        /// <summary>
+        /// Reworked, on request: "Should deal low damage, with low STR scaling, but be mostly
+        /// used as a gap closer. Should be able to target a tile, not exclusively a unit." The
+        /// old version required picking a UNIT (AttackerAdvanceTiles' own single-target advance,
+        /// stopping adjacent to whoever was chosen) - now a skill-shot (Move.TargetsTile, same
+        /// range 3) that dashes the caster to ANY tile in range (Move.ChargesCaster,
+        /// Game1.ExecuteCharge - the same straight-line movement rule Teleport Strike already
+        /// uses, passing through every tile on the way, cut short by an obstruction), landing on
+        /// an empty tile just as readily as next to an enemy - "mostly a gap closer," so most
+        /// uses deal no damage at all. Whoever's adjacent on arrival (HitsRadiusAroundSelf: 1,
+        /// same shape Teleport Strike uses) takes a low hit - 2 + STR/6, well below a normal
+        /// attack's scaling (e.g. Execute's old 5 + STR/3), a judgment call since no numbers were
+        /// specified. Unavoidable, same reasoning Teleport Strike's own radius hit uses - this
+        /// isn't an aimed attack roll, just "did the charge land you next to someone."
+        /// </summary>
         public static readonly SpellCard Charge = new SpellCard(
             "Charge",
-            "Charge across the battlefield and slam into a distant target, closing the gap instantly.",
+            "Dash to a tile within range, closing the gap instantly. Whoever's next to you on arrival takes a little damage - but most of the time, this is just how you get there.",
             HeroClass.Warrior,
             new Move("Charge", "Close the distance before they can react.",
-                apCost: 1, mpCost: 3, range: 3, baseAccuracy: 0.85f, baseDamage: 5,
-                strengthDivisor: 3f, damageType: DamageType.Sharp, attackerAdvanceTiles: 3)
-                // Melee, on request - "closing the gap instantly" then slamming in means the
-                // actual hit lands up close, same reasoning as Teleport Strike/Sword Pierce, not
-                // a range check (a Charge cast at Range 3 is still a melee blow on arrival).
-                { AttackType = AttackType.Melee },
+                apCost: 1, mpCost: 3, range: 3, baseAccuracy: 1f, baseDamage: 2,
+                strengthDivisor: 6f, damageType: DamageType.Sharp, unavoidable: true,
+                hitsRadiusAroundSelf: 1)
+            {
+                AttackType = AttackType.Melee,
+                TargetsTile = true,
+                RequiresUnoccupiedTile = true,
+                ChargesCaster = true,
+            },
             "imgs/Cards/Spells/Charge_CardArt");
 
+        /// <summary>
+        /// Reworked on request: "Should increase STR for caster and allies within 4 tiles." The
+        /// old version was fluff only, the same unwired-fluff gap found in several other Warrior
+        /// cards this session - its "+STR for 2 turns" had no actual StrengthBuff set, so
+        /// InflictsStatusEffect("Battle Cry") had no case in AttackResolver.InflictMoveStatusEffect's
+        /// switch and granted nothing. Now wired through the exact same self/ally-buff shape
+        /// Consecration already established (HitsAllAdjacent + TargetsAllies + IncludesCaster,
+        /// resolved instantly through Combat.SpellCaster.CastSelfUtility, with
+        /// Game1.ResolveInstantCast's own GetAlliesInRange reading Move.Range as the actual
+        /// radius rather than literal adjacency) - just range 4 instead of Consecration's 3, and
+        /// a flat +4 STR instead of DEF/RES, matching Rally Cry's own +4 STR for the same 2-turn
+        /// duration, a judgment call since no number was specified.
+        /// </summary>
         public static readonly SpellCard BattleCry = new SpellCard(
             "Battle Cry",
-            "A roar that hardens resolve: +STR for 2 turns.",
+            "A roar that hardens resolve: you and every ally within 4 tiles gain +STR for 2 turns.",
             HeroClass.Warrior,
             new Move("Battle Cry", "A roar that steels every muscle for what's next.",
-                apCost: 1, mpCost: 2, range: 0, baseAccuracy: 1f, baseDamage: 0,
-                inflictsStatusEffect: "Battle Cry", statusDurationTurns: 2),
+                apCost: 1, mpCost: 2, range: 4, baseAccuracy: 1f, baseDamage: 0,
+                hitsAllAdjacent: true, targetsAllies: true,
+                inflictsStatusEffect: "Battle Cry", statusDurationTurns: 2,
+                strengthBuff: 4)
+            { IncludesCaster = true },
             "imgs/Cards/Spells/BattleCry_CardArt");
 
+        /// <summary>
+        /// Reworked on request into a real reflexive stance (the old version was fluff only -
+        /// its "reflected back at the attacker" had no case in AttackResolver.
+        /// InflictMoveStatusEffect's switch, so nothing was ever actually reflected): "The warrior
+        /// gains the 'Counter Stance' buff, until the start of the warrior's next turn, which does
+        /// the following: increases DEF and RES by a substantial amount while active; if taking
+        /// damage from a MELEE source, attacks with equipped weapon, with a slight STR bonus; if
+        /// taking damage from a RANGED attack within 4 tiles, the warrior leaps towards the
+        /// attacker, and attacks with weapon, with a slight STR [bonus]." +8/+8 DEF/RES
+        /// (StatusDurationTurns 1 - the generic per-turn countdown already removes a 1-turn buff
+        /// right as ITS OWN bearer's next turn starts, same as Guardian Step's Guarded, so "until
+        /// the warrior's next turn" needed no special-cased aura teardown the way Shield Wall's
+        /// own cross-unit aura did) is a judgment call for "substantial," double Brace's own +4/+4.
+        /// The reflexive counter itself (Move.GrantsCounterStance marks the resulting
+        /// StatusEffect.IsCounterStance) lives entirely in AttackResolver.ResolveAgainst, since it
+        /// needs the grid/map/unit list to resolve a real counter-hit (and, for the ranged case, a
+        /// leap) - not expressible through CastSelfUtility's own instant-effect shape alone. The
+        /// counter-hit's own damage is the WeaponDamagePercent/StrengthDivisor shape Whirlwind
+        /// already established for "weapon-based, plus a slight STR bonus" (1.0/8 - the full
+        /// weapon's power this time, not a fraction, since "attacks with equipped weapon" doesn't
+        /// read as a reduced strike the way Whirlwind's "hits a little less hard" did).
+        /// </summary>
         public static readonly SpellCard CounterStance = new SpellCard(
             "Counter Stance",
-            "Brace for the next attack: the first hit you take this turn is reflected back at the attacker for a portion of the damage dealt.",
+            "Brace for retaliation: +8 DEF/+8 RES until your next turn. Any melee hit you take is answered with your own weapon; a ranged hit from within 4 tiles draws you into melee range to answer it instead.",
             HeroClass.Warrior,
             new Move("Counter Stance", "Let them swing first - it'll be their last mistake.",
                 apCost: 1, mpCost: 3, range: 0, baseAccuracy: 1f, baseDamage: 0,
-                inflictsStatusEffect: "Countering", statusDurationTurns: 1),
+                inflictsStatusEffect: "Counter Stance", statusDurationTurns: 1,
+                defenseBuff: 8, resistanceBuff: 8)
+            { GrantsCounterStance = true },
             "imgs/Cards/Spells/CounterStance_CardArt");
 
+        /// <summary>
+        /// Reworked on request into a real weapon-drop ("cause the target to drop whatever
+        /// weapon they have equipped") - the old version was fluff only, its "Disarmed" status
+        /// had no case in AttackResolver.InflictMoveStatusEffect's switch, so nothing was ever
+        /// actually lowered. Success is now a pure STR-difference chance roll instead of a
+        /// separate ACC/EVA check (Unavoidable, "fails otherwise" reading as the only failure
+        /// mode, same precedent as Execute's own rework) - see Move.DisarmsOnHit's own doc
+        /// comment for the exact formula (guaranteed below the target's own STR, 95% at equal
+        /// STR, linearly down to 1% at a 20-point deficit or worse). A successful disarm removes
+        /// the target's EquippedWeapon from its Inventory and drops it as a real Combat.
+        /// DroppedItem at the target's own feet (Game1.ApplyDisarms) - part of the same "weapons
+        /// should count as items" ground-pickup system this request also extended BaseUnit.
+        /// CanCarryWeapon/Game1.ExecutePickUp/TurnMenuBuilder's "Pick Up" Action to recognize (a
+        /// dropped Weapon, not just a ConsumableItem like Meat), so anyone - including the
+        /// disarmed unit itself - can walk over and pick it back up.
+        /// </summary>
         public static readonly SpellCard Disarm = new SpellCard(
             "Disarm",
-            "Knocks a target's weapon off-balance, lowering their damage and Accuracy for 2 turns.",
+            "A precise strike aimed at the grip: knocks the target's equipped weapon to the ground. Guaranteed if their STR is lower than yours; 95% at equal STR, falling to just 1% once theirs is 20 or more higher.",
             HeroClass.Warrior,
             new Move("Disarm", "A precise strike aimed at the grip, not the target.",
-                apCost: 1, mpCost: 2, range: 1, baseAccuracy: 0.75f, baseDamage: 0,
-                inflictsStatusEffect: "Disarmed", statusEffectChance: 0.70f, statusDurationTurns: 2) { AttackType = AttackType.Melee },
+                apCost: 1, mpCost: 2, range: 1, baseAccuracy: 1f, baseDamage: 0, unavoidable: true)
+                { AttackType = AttackType.Melee, DisarmsOnHit = true },
             "imgs/Cards/Spells/Disarm_CardArt");
 
+        /// <summary>
+        /// Reworked on request: "Instead of giving a DEF/RES buff like many other spells, it
+        /// should make it so that the caster is immune to STUN, ROOT, SLEEP, SLOW, or any other
+        /// movement limiting effect." The old version was fluff only, the same unwired-fluff gap
+        /// found in several other Warrior cards this session - it never actually set a
+        /// ResistanceBuff (or anything else), so CastSelfUtility's own hasStatBuff check was
+        /// false and the card did nothing at all when cast. Now wired entirely through
+        /// Move.GrantsMovementImpairmentImmunity/StatusEffect.GrantsMovementImpairmentImmunity -
+        /// see BaseUnit.IsImmuneToMovementImpairment's own doc comment for the three gated entry
+        /// points (ApplyStatusEffect, ApplySpeedReduction, ApplyKnockdown) that together cover
+        /// every movement-limiting effect currently in the game: Stunned, Snared, every tier of
+        /// Root, Deep Sleep, Frostbite's own speed hit, Slowed, and Knocked Down. No DEF/RES
+        /// buff at all now, per the request's own "instead of."
+        /// </summary>
         public static readonly SpellCard IronWill = new SpellCard(
             "Iron Will",
-            "Steels the mind against fear: +RES for 3 turns, and resists Stun while active.",
+            "Steels the mind against fear: immune to Stun, Root, Sleep, Slow, Knockdown, and any other movement-limiting effect for 3 turns.",
             HeroClass.Warrior,
             new Move("Iron Will", "Nothing left that can shake you.",
                 apCost: 1, mpCost: 2, range: 0, baseAccuracy: 1f, baseDamage: 0,
-                inflictsStatusEffect: "Iron Will", statusDurationTurns: 3),
+                inflictsStatusEffect: "Iron Will", statusDurationTurns: 3)
+                { GrantsMovementImpairmentImmunity = true },
             "imgs/Cards/Spells/IronWill_CardArt");
 
         // --- Hunter Spells: ranged damage, traps, and beast-taming ---
@@ -992,7 +1158,7 @@ namespace SagesOfOzvaram.Combat
             TezsMercy, ClearMind, MinorCleanse, RadiantBolt, BlessingOfLight, HallowedWard, TezsVigil,
             DawnfireSmite, MercyReach, DawnAndDusk, Consecration, GuardianStep, DivineRebuke, HaloOfTez,
             SanctifiedPrelude, SunflareTouch,
-            Taunt, Bodyguard, Rage, MightySlash, SummonBlade, SummonShield, ConjureArmor,
+            Taunt, Bodyguard, Rage, MightySlash, ChallengingRoar, LastStand, JuggernautsResolve,
             ShieldWall, Whirlwind, Execute, Charge, BattleCry, CounterStance, Disarm, IronWill,
             PlaceTrap, TameBeast, EagleEye, MultiShot, PiercingShot, ExplosiveTrap, Camouflage,
             HuntersMark, Disengage, BeastBond, ArrowRain, PoisonShot, NetShot, Track, VitalShot,

@@ -99,18 +99,20 @@ namespace SagesOfOzvaram
         /// <summary>
         /// Whether `card` can only ever affect the caster - Range 0 and not HitsAllAdjacent
         /// guarantees no other unit (ally or enemy) can ever be a target, covering every existing
-        /// self-buff/self-heal/self-utility card (Brace, Battle Cry, Meditate, Conjure Potions,
+        /// self-buff/self-heal/self-utility card (Brace, Meditate, Conjure Potions,
         /// Mana Shield, Sanctified Prelude, Bandage Wound, Second Wind, ...). The other kind of
         /// card a fixated (ENRAGED) unit may cast, on request: "they CAN... buff themselves with
         /// potions, etc. They can also place buffs on themselves, but not other allied units."
         /// Deliberately narrower than SpellCaster.IsSelfUtility, which also accepts
-        /// HitsAllAdjacent + TargetsAllies (e.g. Rally Cry, Shield Wall) - those reach OTHER
-        /// allies too, not just the caster, so they stay blocked while fixated.
+        /// HitsAllAdjacent + TargetsAllies (e.g. Rally Cry) - those reach OTHER allies too, not
+        /// just the caster, so they stay blocked while fixated. Shield Wall is excluded the same
+        /// way despite being Range 0/not HitsAllAdjacent - its damage-reduction aura explicitly
+        /// reaches every ally within radius, not just the caster (see Move.IsShieldWallAura).
         /// </summary>
         private static bool CardIsSelfOnly(SpellCard card)
         {
             var m = card.Effect;
-            return m.Range == 0 && !m.HitsAllAdjacent;
+            return m.Range == 0 && !m.HitsAllAdjacent && !m.IsShieldWallAura;
         }
 
         /// <summary>

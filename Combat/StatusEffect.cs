@@ -253,6 +253,27 @@ namespace SagesOfOzvaram.Combat
         /// <summary>Units this heal aura has already healed during the bearer's current turn cycle (reset at the start of each of the bearer's turns) - so one that passes by, or is passed by, is healed once per turn, not once per tile.</summary>
         public HashSet<BaseUnit> AuraTouchedThisTurn = new HashSet<BaseUnit>();
 
+        // ------------------------------------------------------------ Shield Wall aura
+
+        /// <summary>
+        /// Bearer-side marker: &gt;0 = this effect is an active Shield Wall damage-reduction aura
+        /// source (Move.IsShieldWallAura, Game1.ShieldWallAura.cs) - every living ally within this
+        /// many tiles of the bearer, the bearer included, is granted a "Shielded" copy of
+        /// ShieldWallReductionPercent (DamageTakenReductionPercent, above) for as long as they
+        /// stay in range. Unlike HealAuraRadius this doesn't tick/pulse on a schedule - it simply
+        /// lasts 1 turn (until the start of the bearer's own next turn) and is torn down
+        /// explicitly by Game1.OnUnitTurnStartedShieldWallAura, not the generic TurnsRemaining
+        /// countdown (TurnsRemaining is cosmetic here, same as a heal aura toggle's -1).
+        /// </summary>
+        public int ShieldWallAuraRadius;
+        public float ShieldWallReductionPercent;
+
+        /// <summary>Bearer-side: exactly which units currently hold a "Shielded" copy granted BY this aura source, so a unit leaving range (or the aura itself ending) revokes precisely this source's own copy, not some unrelated DamageTakenReductionPercent buff (e.g. Guarded) the unit might separately carry.</summary>
+        public HashSet<BaseUnit> ShieldWallCurrentMembers = new HashSet<BaseUnit>();
+
+        /// <summary>Recipient-side: which aura source (bearer) granted this unit's own "Shielded" copy, if any - set only by Game1.ShieldWallAura.cs, so leaving range or the source's aura ending can find and revoke exactly this copy.</summary>
+        public BaseUnit ShieldWallGrantedBy;
+
         // ------------------------------------------------------------ Guarded
 
         /// <summary>Guardian Step's buff: all damage the unit takes is reduced by 10% (after DEF/RES; true damage too).</summary>
@@ -267,6 +288,36 @@ namespace SagesOfOzvaram.Combat
             DamageTakenReductionPercent = GuardedReductionPercent,
             Source = source,
         };
+
+        // ------------------------------------------------------------ Counter Stance
+
+        /// <summary>
+        /// Counter Stance, on request ("the warrior gains the 'Counter Stance' buff... if taking
+        /// damage from a MELEE source, attacks with equipped weapon... if taking damage from a
+        /// RANGED attack within 4 tiles, the warrior leaps towards the attacker, and attacks"):
+        /// marks the bearer as currently able to reflexively strike back whenever it takes real
+        /// damage - see AttackResolver.ResolveAgainst's own dedicated check, right after a hit
+        /// lands, for the actual reaction (weapon-based damage, a Game1-free leap toward a
+        /// ranged attacker via the same ApplyAdvance Sword Pierce/the old Charge already use).
+        /// Combined with a flat DefenseBonus/ResistanceBonus (the "substantial" DEF/RES
+        /// increase), applied through the ordinary CastSelfUtility stat-buff path - this flag is
+        /// the only part of Counter Stance that path can't already express on its own.
+        /// </summary>
+        public bool IsCounterStance;
+
+        // ------------------------------------------------------------ Iron Will
+
+        /// <summary>
+        /// Iron Will, reworked on request ("instead of giving a DEF/RES buff like many other
+        /// spells, it should make it so that the caster is immune to STUN, ROOT, SLEEP, SLOW, or
+        /// any other movement limiting effect"): marks the bearer immune to every movement-
+        /// limiting effect in the game - see BaseUnit.IsImmuneToMovementImpairment and its three
+        /// gated entry points (ApplyStatusEffect for anything carrying PreventsMovement/
+        /// RestrictsActions/SpeedReductionPercent - Stunned, Snared, every Root tier, Deep Sleep,
+        /// Frostbite's speed hit; ApplySpeedReduction for Slowed; ApplyKnockdown for Knocked
+        /// Down - the only three places such an effect can actually land on a unit).
+        /// </summary>
+        public bool GrantsMovementImpairmentImmunity;
 
         /// <summary>&gt;0 = every point of damage this unit takes (normal hits after DEF/RES, and true damage such as bleed/burn ticks) is reduced by this fraction. Strongest active one wins. E.g. Guarded: 0.10.</summary>
         public float DamageTakenReductionPercent;
@@ -564,6 +615,17 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>The "Body Guarded by {guard}" effect's own side of the link - the unit currently guarding the unit this effect is attached to. The mirror of BodyGuardTarget, living on the WARD's own StatusEffect instead of the guard's. Unused by every other effect.</summary>
         public BaseUnit BodyGuardedBy;
+
+        /// <summary>
+        /// Last Stand, on request (replacing Summon Blade/Shield - see SpellCatalog.LastStand):
+        /// the DEF/RES bonus this effect grants at 0 HP, scaling down linearly to 0 at full HP -
+        /// "the more beat up you get, the tankier you become." Unlike every other stat bonus
+        /// field here (a fixed number, pre-computed once by whatever granted it), this one is
+        /// read live off the bearer's CURRENT HP every time BaseUnit.StatusDefenseBonus/
+        /// StatusResistanceBonus are evaluated, rather than being updated on a schedule - see
+        /// BaseUnit.GetLastStandBonus. 0 = this effect doesn't grant it.
+        /// </summary>
+        public float LastStandMaxDefResBonus;
 
         /// <summary>
         /// Rage, reworked on request: while this effect is active, every hit the bearer takes
