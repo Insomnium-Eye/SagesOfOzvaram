@@ -9833,6 +9833,18 @@ namespace SagesOfOzvaram
                     continue;
                 }
 
+                // Flight shadow, on request ("a shadow over the tile they're over"): drawn at the
+                // unit's actual ground position (unit.Position, NOT the lifted DrawPosition) so
+                // it stays put on the tile directly below regardless of how high the sprite
+                // itself is drawn - a quick visual readout of "something's airborne here" even
+                // before inspecting the tile (see BuildTileInspectLines' own altitude line).
+                if (unit.IsAlive && unit.CanFly && unit.FlightAltitude > 0)
+                {
+                    float shadowRadiusX = _hexGrid.TileSize * 0.16f;
+                    float shadowRadiusY = _hexGrid.TileSize * 0.07f;
+                    DrawFilledEllipse(unit.Position, shadowRadiusX, shadowRadiusY, new Color(0, 0, 0, 110));
+                }
+
                 if (unit.SpriteTexture != null)
                 {
                     // Base scale factor (0.15 = much smaller, fits within hex)
@@ -11386,6 +11398,17 @@ namespace SagesOfOzvaram
         /// why doubling Open World's chunk size (20x20 to 40x20) made the lag doubly noticeable.
         /// Visually identical output - same pixels filled, just far fewer draw calls to do it.
         /// </summary>
+        /// <summary>Flight shadow, on request ("a shadow over the tile they're over") - a simple filled-ellipse approximation (a 16-gon fan through DrawFilledTriangle, the same rasterizer every other placeholder shape here already uses) rather than a dedicated circle texture.</summary>
+        private void DrawFilledEllipse(Vector2 center, float radiusX, float radiusY, Color color)
+        {
+            const int segments = 16;
+            Vector2 Point(int i) => center + new Vector2(
+                (float)Math.Cos(i * MathHelper.TwoPi / segments) * radiusX,
+                (float)Math.Sin(i * MathHelper.TwoPi / segments) * radiusY);
+            for (int i = 0; i < segments; i++)
+                DrawFilledTriangle(center, Point(i), Point(i + 1), color);
+        }
+
         private void DrawFilledTriangle(Vector2 p1, Vector2 p2, Vector2 p3, Color color)
         {
             var minY = (int)Math.Min(p1.Y, Math.Min(p2.Y, p3.Y));

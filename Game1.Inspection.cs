@@ -44,7 +44,13 @@ namespace SagesOfOzvaram
                 ? ("Mud", "Rain has churned this dirt into sticky mud.")
                 : GetTerrainInfo(type);
 
-            lines.Add(new RichLine().Add(name, RichColors.Header).Add($"  ({hex.col}, {hex.row})", RichColors.Muted));
+            var headerLine = new RichLine().Add(name, RichColors.Header).Add($"  ({hex.col}, {hex.row})", RichColors.Muted);
+            // Height & Flight, on request ("on the tile data, it should show their height") -
+            // the tile's own ground height, shown once it's actually non-flat (every current map
+            // is 0 everywhere, so this stays hidden today - future-proofing, not dead weight).
+            if (tile != null && tile.Height != 0.0)
+                headerLine.Add($"  Height: {tile.Height:0.#} ({tile.Height * 2:0.#}m)", RichColors.Muted);
+            lines.Add(headerLine);
             lines.Add(new RichLine().Add(description, RichColors.Muted));
 
             // -- Effects of standing here
@@ -151,6 +157,12 @@ namespace SagesOfOzvaram
                     .Add(unit.Name, RichColors.Clickable, onClick: () => HighlightInspectOption(target))
                     .Add(who, RichColors.Muted)
                     .Add(unit.IsAlive ? $"  {unit.HP}/{unit.EffectiveMaxHP} HP" : "  dead");
+                // Height & Flight, on request ("there is no visual or data indicator of the
+                // ossuary's height. On the tile data, it should show their height") - a flying
+                // unit currently airborne over this tile shows how high, right where a player
+                // would naturally look to find out what's hovering above a given spot.
+                if (unit.IsAlive && unit.CanFly && unit.FlightAltitude > 0)
+                    line.Add($"  (airborne, {unit.FlightAltitude:0.#} units / {unit.FlightAltitude * 2:0.#}m up)", RichColors.Condition);
                 if (unit.IsAlive)
                 {
                     var effectSpans = unit.StatusEffects

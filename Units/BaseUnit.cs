@@ -251,16 +251,20 @@ namespace SagesOfOzvaram.Units
                 _toss = null;
         }
 
-        /// <summary>Where to draw this unit right now: its Position, or a point along a knockback toss.</summary>
+        /// <summary>Height & Flight, on request ("the sprite itself shuld go up or down based on their ascent/descent"): screen pixels a flying unit's sprite lifts per FlightAltitude unit - a plain visual pixel offset, the same "already in world/pixel space" convention the knockback toss's own LegArcHeights already use, not tied to HexGrid.TileSize/zoom.</summary>
+        public const float FlightAltitudePixelsPerUnit = 24f;
+
+        /// <summary>Where to draw this unit right now: its Position (lifted by FlightAltitude, if any - see Game1's matching ground shadow), or a point along a knockback toss (also lifted, on top of the toss's own arc).</summary>
         public Vector2 DrawPosition
         {
             get
             {
+                var altitudeLift = new Vector2(0f, (float)FlightAltitude * FlightAltitudePixelsPerUnit);
                 if (_toss == null)
-                    return Position;
+                    return Position - altitudeLift;
                 float t = _toss.Elapsed - _toss.Delay;
                 if (t <= 0f)
-                    return _toss.Points[0];
+                    return _toss.Points[0] - altitudeLift;
                 for (int i = 0; i < _toss.LegDurations.Length; i++)
                 {
                     float d = _toss.LegDurations[i];
@@ -269,11 +273,11 @@ namespace SagesOfOzvaram.Units
                         float u = d > 0f ? Math.Clamp(t / d, 0f, 1f) : 1f;
                         var ground = Vector2.Lerp(_toss.Points[i], _toss.Points[i + 1], u);
                         float height = 4f * _toss.LegArcHeights[i] * u * (1f - u); // parabola, peak mid-leg
-                        return ground - new Vector2(0f, height);
+                        return ground - new Vector2(0f, height) - altitudeLift;
                     }
                     t -= d;
                 }
-                return Position;
+                return Position - altitudeLift;
             }
         }
 
