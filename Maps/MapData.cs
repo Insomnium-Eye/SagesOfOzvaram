@@ -30,6 +30,16 @@ namespace SagesOfOzvaram.Maps
         public bool Roofed { get; set; } = false;
         public Dictionary<string, float> StatModifiers { get; set; } = new();
 
+        /// <summary>
+        /// This tile's own height, in the Height feature's units (2m each), on request - 0 (the
+        /// default, every current map) is flat ground. Can be negative (a slope or pit) or
+        /// fractional. A unit/object standing here occupies the height SPAN [Height, Height +
+        /// its own height constant] - see BaseUnit.HeightUnits/Objects.Tree.HeightUnits for the
+        /// "how tall this thing is" half of that span. Nothing generates non-zero terrain yet;
+        /// this is the foundational data field the rest of Height & Flight builds on.
+        /// </summary>
+        public double Height { get; set; } = 0.0;
+
         /// <summary>True once this tile's grass object (see HasGrassObject) has been eaten by an Aetherfluff Beetle's Consume - see Combat.RaceAttacks' AetherfluffBeetle entry/Game1.ExecuteConsume. Meaningless for a non-grass tile.</summary>
         public bool GrassConsumed { get; set; } = false;
 

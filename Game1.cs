@@ -449,6 +449,10 @@ namespace SagesOfOzvaram
         /// <summary>How many Trees drop per Forest tile, on request ("sparser - a chance per Forest tile") - no exact number was given, so this is a judgment call landing on the sparser end.</summary>
         private const float TreeSpawnChancePerForestTile = 0.30f;
 
+        /// <summary>Each Tree's own randomized HeightUnits range, on request ("a randomized height range from 2 (4 meters) to a whopping 10 (20 meters)") - rolled once per tree in SpawnTree.</summary>
+        private const double TreeMinHeightUnits = 2.0;
+        private const double TreeMaxHeightUnits = 10.0;
+
         /// <summary>Which TurnSystem.CurrentTurn TickFireAndFlames last actually ran its once-per-round tick for - guards against re-ticking every individual unit's own turn-start (TurnSystem.UnitTurnStarted fires once per unit, several times per round), since fire/wildfire spread reads as a once-per-ROUND cadence, not once per unit's own turn the way Poisoned's end-of-own-turn tick does.</summary>
         private int _lastFireTickTurn = -1;
 
@@ -1651,6 +1655,8 @@ namespace SagesOfOzvaram
                 // adding a generic "what does this species drop" field nothing else needs yet.
                 // Rain -> Wet, standing on Mud -> Muddy (see ApplyWeatherToUnits for why per-frame).
                 ApplyWeatherToUnits();
+                // Siltfin Mawpike's land/water state, on request (see ApplyAmphibiousTerrainEffects).
+                ApplyAmphibiousTerrainEffects();
                 UpdateChannelsAndProjectiles((float)gameTime.ElapsedGameTime.TotalSeconds);
 
                 foreach (var deadBeast in _units.Where(u => !u.IsAlive && u.Factions.Contains(Faction.Wild)))
@@ -4422,6 +4428,13 @@ namespace SagesOfOzvaram
             return _grassPatches.Any(g => g.Tile == hex);
         }
 
+        /// <summary>True if `unit` is currently standing on a "water" tile - see Game1.ApplyAmphibiousTerrainEffects (Siltfin Mawpike's land/water stat swing and Submerged stealth, on request).</summary>
+        private bool IsStandingOnWater(BaseUnit unit)
+        {
+            var hex = _hexGrid.WorldToHex(unit.Position);
+            return _map.GetTile(hex.col, hex.row)?.Type == "water";
+        }
+
         /// <summary>
         /// True if `unit` should be hidden from `_playerUnit`'s own team right now because of an
         /// active Invisibility effect (StatusEffect.InvisibilityRevealRange &gt; 0, e.g.
@@ -5295,6 +5308,47 @@ namespace SagesOfOzvaram
         }
 
         /// <summary>
+        /// Keeps a BaseUnit.IsAmphibious unit's land/water state in step with where it's standing
+        /// (on request, Siltfin Mawpike) - run every frame from Update, unconditionally (unlike
+        /// ApplyWeatherToUnits, which only runs when a WeatherSystem exists; this has nothing to
+        /// do with weather). Two independent things, purely positional: (1) CreateBeached while
+        /// NOT on water / CreateAquaticSurge while on water - mutually exclusive, swapped the
+        /// instant the unit's tile changes, same "Game1 adds/removes it every frame" idiom Muddy
+        /// already established; (2) CreateSubmerged (Stealth) while on water, UNLESS
+        /// StealthSuppressedUntilNextTurn is set (an attack broke it earlier this same turn - see
+        /// BaseUnit.SpendAP/TurnSystem.OnUnitTurnStart) - removed outright the moment it leaves
+        /// the water, since "stealthed... in water" only ever applies there.
+        /// </summary>
+        private void ApplyAmphibiousTerrainEffects()
+        {
+            foreach (var unit in _units)
+            {
+                if (!unit.IsAlive || !unit.IsAmphibious)
+                    continue;
+
+                bool inWater = IsStandingOnWater(unit);
+
+                bool isSurged = unit.HasStatusEffect(StatusEffect.AquaticSurgeName);
+                if (inWater && !isSurged)
+                {
+                    unit.ApplyStatusEffect(StatusEffect.CreateAquaticSurge());
+                    unit.RemoveStatusEffect(StatusEffect.BeachedName);
+                }
+                else if (!inWater && !unit.HasStatusEffect(StatusEffect.BeachedName))
+                {
+                    unit.ApplyStatusEffect(StatusEffect.CreateBeached());
+                    unit.RemoveStatusEffect(StatusEffect.AquaticSurgeName);
+                }
+
+                bool isSubmerged = unit.HasStatusEffect(StatusEffect.SubmergedName);
+                if (inWater && !isSubmerged && !unit.StealthSuppressedUntilNextTurn)
+                    unit.ApplyStatusEffect(StatusEffect.CreateSubmerged());
+                else if (!inWater && isSubmerged)
+                    unit.RemoveStatusEffect(StatusEffect.SubmergedName);
+            }
+        }
+
+        /// <summary>
         /// Dev-console "weather" handler (see DevConsole.WeatherCallback):
         /// "weather" = show the current weather; "weather &lt;WeatherID&gt; &lt;Area&gt; [turns]" = summon it,
         /// e.g. "weather 01 all" = rain over the entire map for 1d10 turns (or [turns]),
@@ -5901,7 +5955,8 @@ namespace SagesOfOzvaram
         /// </summary>
         private void SpawnTree(int col, int row)
         {
-            var tree = new Tree((col, row)) { BlockerId = $"tree_{col}_{row}" };
+            double heightUnits = TreeMinHeightUnits + _mapObjectRandom.NextDouble() * (TreeMaxHeightUnits - TreeMinHeightUnits);
+            var tree = new Tree((col, row)) { BlockerId = $"tree_{col}_{row}", HeightUnits = heightUnits };
             _map.AddObject(new Maps.MapObject(tree.BlockerId, "tree", null, col, row) { Blocking = true, Walkable = false });
             _trees.Add(tree);
         }
@@ -9209,9 +9264,13 @@ namespace SagesOfOzvaram
                         DrawFlameTile(worldPos);
 
                     // A Tree (Objects.Tree, on request) - placeholder art, same reasoning as the
-                    // grass tuft above.
+                    // grass tuft above. Each tree's own randomized HeightUnits (on request) drives
+                    // DrawTreePlaceholder's visual scale, so a tall tree visibly towers over a short one.
                     if (treeTiles != null && treeTiles.Contains((col, row)))
-                        DrawTreePlaceholder(worldPos);
+                    {
+                        var treeHere = _trees.FirstOrDefault(t => t.IsActive && t.Tile == (col, row));
+                        DrawTreePlaceholder(worldPos, treeHere?.HeightUnits ?? 6.0);
+                    }
 
                     // A Bramble patch (Objects.Bramble, on request) - placeholder art, same
                     // reasoning as the grass tuft above.
@@ -10302,9 +10361,11 @@ namespace SagesOfOzvaram
             var attackerHex = _hexGrid.WorldToHex(_playerUnit.Position);
             var targetHex = _hexGrid.WorldToHex(target.Position);
             int distance = _hexGrid.GetDistance(attackerHex.col, attackerHex.row, targetHex.col, targetHex.row);
+            double heightDifference = (_map.GetTile(attackerHex.col, attackerHex.row)?.Height ?? 0.0)
+                - (_map.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0);
 
             int damage = _pendingMove.GetDamage(_playerUnit, target, _pendingSourceWeapon);
-            float hitChance = _pendingMove.Unavoidable ? 1f : _pendingMove.GetHitChance(_playerUnit, target, _pendingSourceWeapon, distance);
+            float hitChance = _pendingMove.Unavoidable ? 1f : _pendingMove.GetHitChance(_playerUnit, target, _pendingSourceWeapon, distance, heightDifference);
 
             bool isBackstab = Move.IsBackstab(_hexGrid, _playerUnit, target);
             string critLine = _pendingMove.IsGuaranteedCrit(isBackstab)
@@ -10590,6 +10651,7 @@ namespace SagesOfOzvaram
 
             if (effect.StrengthBonus != 0) parts.Add($"{SignedNumber(effect.StrengthBonus)} STR");
             if (effect.AccuracyBonus != 0) parts.Add($"{SignedNumber(effect.AccuracyBonus)} ACC");
+            if (effect.EvasionBonus != 0) parts.Add($"{SignedNumber(effect.EvasionBonus)} EVA");
             if (effect.DefenseBonus != 0) parts.Add($"{SignedNumber(effect.DefenseBonus)} DEF");
             if (effect.ResistanceBonus != 0) parts.Add($"{SignedNumber(effect.ResistanceBonus)} RES");
             if (effect.IntelligenceBonus != 0) parts.Add($"{SignedNumber(effect.IntelligenceBonus)} INT");
@@ -10717,22 +10779,27 @@ namespace SagesOfOzvaram
         /// Placeholder Tree sprite (Objects.Tree, on request - "create a placeholder tree icon")
         /// - same "no real art yet" procedural treatment DrawGrassTuft/DrawFlameTile already get:
         /// a brown trunk (DrawLineSimple) topped by 3 overlapping dark-green triangles standing in
-        /// for a canopy.
+        /// for a canopy. `heightUnits` (Tree.HeightUnits, randomized 2-10 per tree, on request)
+        /// scales the whole thing vertically - visualScale maps that [2,10] range onto a
+        /// [0.7, 1.5] draw-size multiplier (a judgment call; no exact mapping was specified), so a
+        /// tall tree visibly towers over a short one at a glance rather than every tree reading
+        /// as the exact same size regardless of its own randomized height.
         /// </summary>
-        private void DrawTreePlaceholder(Vector2 center)
+        private void DrawTreePlaceholder(Vector2 center, double heightUnits = 6.0)
         {
             float size = _hexGrid.TileSize;
+            float visualScale = (float)(0.7 + (heightUnits - TreeMinHeightUnits) / (TreeMaxHeightUnits - TreeMinHeightUnits) * (1.5 - 0.7));
 
             Vector2 trunkBase = center + new Vector2(0f, 0.35f * size);
-            Vector2 trunkTop = center + new Vector2(0f, 0.05f * size);
+            Vector2 trunkTop = center + new Vector2(0f, 0.35f * size - 0.30f * size * visualScale);
             DrawLineSimple(trunkBase, trunkTop, new Color(90, 60, 30), 4f);
 
             void Canopy(float dx, float dy, float widthScale, float heightScale, Color color)
             {
-                Vector2 baseCenter = center + new Vector2(dx * size, dy * size);
+                Vector2 baseCenter = center + new Vector2(dx * size, dy * size * visualScale);
                 Vector2 left = baseCenter + new Vector2(-0.22f * size * widthScale, 0f);
                 Vector2 right = baseCenter + new Vector2(0.22f * size * widthScale, 0f);
-                Vector2 tip = baseCenter - new Vector2(0f, 0.45f * size * heightScale);
+                Vector2 tip = baseCenter - new Vector2(0f, 0.45f * size * heightScale * visualScale);
                 DrawFilledTriangle(left, right, tip, color);
             }
 
@@ -10831,7 +10898,7 @@ namespace SagesOfOzvaram
             // STATS (inverting the same curve), so two units with different base Defense show
             // different numbers for the identical "+20%" Guard bonus, rather than a generic figure
             // that reads the same for everyone regardless of their actual build.
-            var statOrder = new[] { "STR", "ACC", "DEF", "RES", "INT" };
+            var statOrder = new[] { "STR", "ACC", "EVA", "DEF", "RES", "INT" };
             var merged = new Dictionary<string, int>();
             foreach (var (statCode, bonus) in unit.GetActiveStatBonuses())
                 merged[statCode] = bonus;

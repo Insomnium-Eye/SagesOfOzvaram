@@ -23,6 +23,11 @@ namespace SagesOfOzvaram.Units.Summons
             Evasion = 6;
             // No Inventory/EquippedWeapon - summons fight with their race's innate move only
             // (Snap Bite, via RaceAttacks), not weapons or cards.
+
+            // Land/water-dependent stats and Stealth, on request - see BaseUnit.IsAmphibious/
+            // Game1.ApplyAmphibiousTerrainEffects. These Speed/Accuracy/Evasion fields above are
+            // the baseline both the land penalty and the water bonus swing away from.
+            IsAmphibious = true;
         }
     }
 }

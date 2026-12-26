@@ -79,6 +79,9 @@ namespace SagesOfOzvaram.Combat
     {
         public const string WetName = "Wet";
         public const string MuddyName = "Muddy";
+        public const string AquaticSurgeName = "Aquatic Surge";
+        public const string BeachedName = "Beached";
+        public const string SubmergedName = "Submerged";
 
         /// <summary>
         /// Wet (from rain, on request): a Neutral status that can't be dispelled. Becoming Wet
@@ -110,6 +113,57 @@ namespace SagesOfOzvaram.Combat
             CannotBeDispelled = true,
             SpeedBonus = -3,
             EvasionReductionPercent = 0.20f,
+        };
+
+        /// <summary>
+        /// On land, for a BaseUnit.IsAmphibious unit (on request, Siltfin Mawpike): -3 Speed, -3
+        /// Accuracy, -2 Evasion. Same "purely positional, Game1 adds/removes it every frame" rule
+        /// Muddy already uses (Game1.ApplyAmphibiousTerrainEffects) - mutually exclusive with
+        /// CreateAquaticSurge, never both active at once.
+        /// </summary>
+        public static StatusEffect CreateBeached() => new StatusEffect
+        {
+            Name = BeachedName,
+            Type = StatusEffectType.Neutral,
+            CannotBeDispelled = true,
+            SpeedBonus = -3,
+            AccuracyBonus = -3,
+            EvasionBonus = -2,
+        };
+
+        /// <summary>
+        /// In water, for a BaseUnit.IsAmphibious unit (on request, Siltfin Mawpike): +3 Speed, +3
+        /// Accuracy, +3 Evasion - the mirror-image buff to CreateBeached, same purely-positional
+        /// per-frame rule (Game1.ApplyAmphibiousTerrainEffects). Stealth itself (CreateSubmerged)
+        /// is a separate, turn-boundary-gated effect, not part of this one.
+        /// </summary>
+        public static StatusEffect CreateAquaticSurge() => new StatusEffect
+        {
+            Name = AquaticSurgeName,
+            Type = StatusEffectType.Neutral,
+            CannotBeDispelled = true,
+            SpeedBonus = 3,
+            AccuracyBonus = 3,
+            EvasionBonus = 3,
+        };
+
+        /// <summary>
+        /// Stealth granted by being in the water, for a BaseUnit.IsAmphibious unit (on request,
+        /// Siltfin Mawpike) - same effect as "Weak Invisibility" (Camouflage), just its own
+        /// distinct Name so Game1.ApplyAmphibiousTerrainEffects can tell "currently submerged and
+        /// stealthed" apart from a separately-cast Weak Invisibility. Broken the instant the unit
+        /// takes any non-Move/Guard action (BaseUnit.SpendAP's existing generic
+        /// breaksInvisibility rule - "after it attacks, its stealth ends"), which also sets
+        /// BaseUnit.StealthSuppressedUntilNextTurn so it doesn't just reappear next frame while
+        /// still in the water - only TurnSystem.OnUnitTurnStart clears that suppression, "until
+        /// the start of its next turn."
+        /// </summary>
+        public static StatusEffect CreateSubmerged() => new StatusEffect
+        {
+            Name = SubmergedName,
+            Type = StatusEffectType.Buff,
+            CannotBeDispelled = true,
+            InvisibilityRevealRange = 3,
         };
 
         /// <summary>True = no dispel/cleanse effect may remove this (e.g. Wet, Muddy - they come from the environment, and go away when it changes). No cleanse spell exists yet; any future one must check this.</summary>
@@ -590,6 +644,7 @@ namespace SagesOfOzvaram.Combat
         // StatusEffect on a unit.
         public int StrengthBonus;
         public int AccuracyBonus;
+        public int EvasionBonus;
         public int DefenseBonus;
         public int ResistanceBonus;
         public int IntelligenceBonus;

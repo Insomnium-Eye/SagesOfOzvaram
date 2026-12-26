@@ -36,6 +36,18 @@ namespace SagesOfOzvaram.Objects
         /// <summary>The Maps.MapObject id registered on this tile purely so Maps.Pathfinder.IsPassable's existing Tile.Objects blocking check treats this tile as solid - see Game1.SpawnTree/RemoveTree.</summary>
         public string BlockerId;
 
+        /// <summary>
+        /// This Tree's own height, in Height-feature units (2m each) - on request, randomized
+        /// per tree between 2 (4m) and 10 (20m) at spawn time (Game1.SpawnTree). This is the
+        /// tree's own "how tall it is" constant, the same role a unit's per-Race height constant
+        /// plays (see BaseUnit height discussion) - once Tile.Height itself exists, a tree's
+        /// effective top height will be TileHeight + this, same formula already agreed for any
+        /// object resting on sloped ground. For now (Tile.Height not yet implemented), this only
+        /// drives DrawTreePlaceholder's own visual scale, on request ("reflected in the
+        /// placeholder sprite").
+        /// </summary>
+        public double HeightUnits;
+
         public Tree((int col, int row) tile)
         {
             Tile = tile;

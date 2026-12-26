@@ -158,7 +158,11 @@ namespace SagesOfOzvaram.Combat
                 "Precision Strike", "A carefully placed strike aimed at a vital spot.",
                 apCost: 1, mpCost: 0, range: 1,
                 baseAccuracy: 0.85f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 1f,
-                critChance: 0.30f, critMultiplier: 3f) { AttackType = AttackType.Melee } },
+                critChance: 0.30f, critMultiplier: 3f)
+                // Height & Flight, on request: the Ossuary has to be at the same height as its
+                // target to hit it at all with this strike - not Range-derived like every other
+                // move, an explicit 0/0 (it's a flying unit; see Units.Summons.GloamravenOssuary).
+                { AttackType = AttackType.Melee, HeightReachAboveSelf = 0.0, HeightReachBelowSelf = 0.0 } },
 
             [Race.RootmossStonegloom] = new List<Move> { new Move(
                 "Stone Slam", "A slow, immense blow with the weight of old stone behind it.",

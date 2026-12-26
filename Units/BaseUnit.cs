@@ -488,6 +488,7 @@ namespace SagesOfOzvaram.Units
         // grows - see StackBonusTable) - no further scaling needed here.
         private int StatusStrengthBonus => StatusEffects.Sum(e => e.StrengthBonus);
         private int StatusAccuracyBonus => StatusEffects.Sum(e => e.AccuracyBonus);
+        private int StatusEvasionBonus => StatusEffects.Sum(e => e.EvasionBonus);
         private int StatusDefenseBonus => StatusEffects.Sum(e => e.DefenseBonus + GetLastStandBonus(e));
         private int StatusResistanceBonus => StatusEffects.Sum(e => e.ResistanceBonus + GetLastStandBonus(e));
         private int StatusIntelligenceBonus => StatusEffects.Sum(e => e.IntelligenceBonus);
@@ -510,6 +511,7 @@ namespace SagesOfOzvaram.Units
             var bonuses = new List<(string StatCode, int Bonus)>();
             if (StatusStrengthBonus != 0) bonuses.Add(("STR", StatusStrengthBonus));
             if (StatusAccuracyBonus != 0) bonuses.Add(("ACC", StatusAccuracyBonus));
+            if (StatusEvasionBonus != 0) bonuses.Add(("EVA", StatusEvasionBonus));
             if (StatusDefenseBonus != 0) bonuses.Add(("DEF", StatusDefenseBonus));
             if (StatusResistanceBonus != 0) bonuses.Add(("RES", StatusResistanceBonus));
             if (StatusIntelligenceBonus != 0) bonuses.Add(("INT", StatusIntelligenceBonus));
@@ -538,14 +540,14 @@ namespace SagesOfOzvaram.Units
         /// <summary>Dodge stat - reduces an incoming attack's hit chance by 0.1%/point, the mirror of Accuracy's own +0.1%/point (see Move.GetHitChance).</summary>
         public int Evasion { get; set; } = 10;
 
-        /// <summary>Evasion including this unit's racial bonus, if its Race grants one (e.g. Vectium +5) - Move.GetHitChance reads this, not raw Evasion. Overridden to exactly 0 while any active StatusEffect has ZeroesEvasion set (e.g. Weak Root) - an absolute override, not a bonus stacked on top, so a racial bonus can't partially offset it.</summary>
+        /// <summary>Evasion including this unit's racial bonus, if its Race grants one (e.g. Vectium +5), plus every active status effect's own flat bonus (e.g. Siltfin Mawpike's Aquatic Surge/Beached, on request) - Move.GetHitChance reads this, not raw Evasion. Overridden to exactly 0 while any active StatusEffect has ZeroesEvasion set (e.g. Weak Root) - an absolute override, not a bonus stacked on top, so a racial bonus can't partially offset it.</summary>
         public int EffectiveEvasion
         {
             get
             {
                 if (StatusEffects.Any(e => e.ZeroesEvasion))
                     return 0;
-                int total = Evasion + RaceCatalog.GetModifiers(Race).EvasionBonus;
+                int total = Evasion + RaceCatalog.GetModifiers(Race).EvasionBonus + StatusEvasionBonus;
                 // e.g. Muddy's -20% - strongest wins, same rule as AccuracyReductionPercent.
                 float reduction = StatusEffects.Count > 0 ? StatusEffects.Max(e => e.EvasionReductionPercent) : 0f;
                 return reduction > 0f ? (int)Math.Round(total * (1f - reduction)) : total;
@@ -565,6 +567,14 @@ namespace SagesOfOzvaram.Units
         public int Resistance { get; set; } = 10;
 
         public Race Race { get; }
+
+        /// <summary>
+        /// This unit's own height, in the Height feature's units (2m each) - purely a function
+        /// of Race (see RaceCatalog.RacialModifiers.HeightUnits), same for every unit of that
+        /// race regardless of class/level/gear. A grounded unit occupies the height span [the
+        /// tile's own Height, that + this]; see Maps.Tile.Height.
+        /// </summary>
+        public double HeightUnits => RaceCatalog.GetModifiers(Race).HeightUnits;
 
         /// <summary>
         /// This unit's class (GDD §4.2). Any unit sharing a class gets that class's weapon
@@ -687,6 +697,27 @@ namespace SagesOfOzvaram.Units
         /// state BaseUnit has no access to).
         /// </summary>
         public bool LeavesBrambleTrail { get; set; } = false;
+
+        /// <summary>
+        /// True = this unit's Speed/Accuracy/Evasion swing between a land penalty and a water
+        /// bonus (StatusEffect.CreateBeached/CreateAquaticSurge) purely based on its current tile,
+        /// and it goes Stealthed (StatusEffect.CreateSubmerged) while in the water - on request,
+        /// the Siltfin Mawpike: "when on land, its slow, and has low accuracy/evasion. When in
+        /// water, however, it becomes STEALTHED, and has increased speed, accuracy, and evasion."
+        /// A generic flag rather than a hardcoded Race check, so any future amphibious creature
+        /// just needs to set this - see Game1.ApplyAmphibiousTerrainEffects.
+        /// </summary>
+        public bool IsAmphibious { get; set; } = false;
+
+        /// <summary>
+        /// True = Game1.ApplyAmphibiousTerrainEffects should NOT reinstate this unit's Submerged
+        /// stealth even if it's currently standing in the water - set by SpendAP the instant a
+        /// real Submerged status just got broken by an action (on request, "after it attacks, its
+        /// stealth ends, until the start of its next turn"), cleared by TurnSystem.OnUnitTurnStart
+        /// at the start of this unit's own next turn. Meaningless (never read) for a unit that
+        /// isn't IsAmphibious.
+        /// </summary>
+        public bool StealthSuppressedUntilNextTurn { get; set; } = false;
 
         /// <summary>
         /// How far (in tiles) this unit can see, for the Fog of War system - a team's revealed
@@ -984,7 +1015,19 @@ namespace SagesOfOzvaram.Units
             ApplyPerActionAfflictionDamage();
 
             if (breaksInvisibility)
+            {
+                bool wasInvisible = StatusEffects.Any(e => e.InvisibilityRevealRange > 0);
                 StatusEffects.RemoveAll(e => e.InvisibilityRevealRange > 0);
+
+                // Siltfin Mawpike's Submerged stealth, on request ("after it attacks, its stealth
+                // ends, until the start of its next turn") - this flag stops
+                // Game1.ApplyAmphibiousTerrainEffects' own continuous per-frame check from just
+                // reinstating Submerged again next frame while the unit is still sitting in the
+                // water; only TurnSystem.OnUnitTurnStart clears it. Harmless no-op for every other
+                // unit/effect, since nothing but that same per-frame check ever reads it.
+                if (wasInvisible)
+                    StealthSuppressedUntilNextTurn = true;
+            }
         }
 
         /// <summary>See SpendAP - applies true damage (bypassing Defense/Resistance, same as a Bleed tick) for every active StatusEffect with DamagePercentMaxHPPerAction set. A no-op (one cheap LINQ scan, no allocation) for the overwhelming majority of units/turns that have no such effect active.</summary>

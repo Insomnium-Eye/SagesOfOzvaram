@@ -77,7 +77,7 @@ namespace SagesOfOzvaram.Combat
             "Siltfin Mawpike",
             manaCost: 5,
             unitType: "Beast",
-            description: "A river-dwelling predator with a heavy jaw and jagged fin-spines, built to strike through mud and shallows.",
+            description: "A river-dwelling ambush predator: slow and easy to spot on land, but vanishes beneath the surface in water, striking fast and true before the ripples give it away again.",
             attack: 8, intelligence: 3, defense: 6, resistance: 5, accuracy: 8, evasion: 6, speed: 8,
             minDamage: 4, maxDamage: 12, hp: 16,
             artAssetPath: "imgs/Cards/Summons/GenericSummon_CardArt");

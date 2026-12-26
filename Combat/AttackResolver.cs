@@ -515,6 +515,25 @@ namespace SagesOfOzvaram.Combat
             var targetHex = grid.WorldToHex(target.Position);
             int distanceTiles = grid.GetDistance(attackerHex.col, attackerHex.row, targetHex.col, targetHex.row);
 
+            // Height & Flight, on request: a hard gate BEFORE anything else (even Vital
+            // Shot/Unavoidable) - if the move's own height reach band doesn't overlap the
+            // target's own height span at all, it simply can't reach it, full stop. On every
+            // current (flat, Height = 0 everywhere) map this is always satisfied, since every
+            // grounded unit's span starts at 0 - this only matters once sloped terrain or flying
+            // units exist (Height & Flight passes 2/3).
+            double attackerTileHeight = map?.GetTile(attackerHex.col, attackerHex.row)?.Height ?? 0.0;
+            double targetTileHeight = map?.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0;
+            double targetSpanMin = targetTileHeight;
+            double targetSpanMax = targetTileHeight + target.HeightUnits;
+            double attackerReachMin = attackerTileHeight - move.ResolvedHeightReachBelow;
+            double attackerReachMax = attackerTileHeight + move.ResolvedHeightReachAbove;
+            if (attackerReachMax < targetSpanMin || attackerReachMin > targetSpanMax)
+            {
+                GameLogger.Log($"[roll] {attacker.Name} {move.Name} can't reach {target.Name}: out of height reach");
+                return outcome; // out of height reach - a hard miss, nothing else happens
+            }
+            double heightDifference = attackerTileHeight - targetTileHeight;
+
             // Vital Shot, on request: the attacker's NEXT attack (the first ResolveAgainst call
             // this matches) is a guaranteed hit AND a guaranteed crit, ignoring the move's own
             // BaseAccuracy/CritChance/backstab roll entirely - consumed immediately so it can
@@ -533,7 +552,7 @@ namespace SagesOfOzvaram.Combat
 
             if (!guaranteedHitAndCrit && !unavoidable)
             {
-                float hitChance = move.GetHitChance(attacker, target, sourceWeapon, distanceTiles);
+                float hitChance = move.GetHitChance(attacker, target, sourceWeapon, distanceTiles, heightDifference);
                 if (!Dice.Chance(Rng, hitChance, $"{attacker.Name} {move.Name} hits {target.Name}"))
                 {
                     // Aggro System (reworked, on request): a miss deals 0% damage, so it generates

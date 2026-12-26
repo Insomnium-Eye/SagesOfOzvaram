@@ -189,7 +189,7 @@ namespace SagesOfOzvaram
             .Line("Dry grass catches fire easily, and fire spreads from tuft to tuft. Grass that burns away leaves bare dirt.", RichColors.Muted);
 
         private Tooltip TreeTooltip(Tree tree) => new Tooltip("Tree", RichColors.Good)
-            .Line($"A sturdy tree. Blocks movement and can be cut down by attacks ({tree.HP}/{Tree.MaxHP} HP).")
+            .Line($"A sturdy tree, {tree.HeightUnits:0.0} units tall ({tree.HeightUnits * 2:0} m). Blocks movement and can be cut down by attacks ({tree.HP}/{Tree.MaxHP} HP).")
             .Line($"Nearby flames can set it alight: {FlameTileTreeAdjacentIgniteChance * 100f:0}% chance per round from an adjacent burning tile.", RichColors.Muted);
 
         private Tooltip TreeBurningTooltip() => new Tooltip("Burning", RichColors.Bad)
@@ -537,6 +537,9 @@ namespace SagesOfOzvaram
             {
                 StatusEffect.WetName => "Soaked by rain or water. Fire hurts less, Electric hurts more, and fire can't take hold.",
                 StatusEffect.MuddyName => "Bogged down in mud: slower and easier to hit.",
+                StatusEffect.BeachedName => "Out of the water: sluggish and clumsy on land.",
+                StatusEffect.AquaticSurgeName => "In its element: faster, sharper, and harder to pin down in the water.",
+                StatusEffect.SubmergedName => "Hidden beneath the surface. Ends the instant it attacks - returns at the start of its next turn if still in water.",
                 "Guarding" => "Braced against attacks until its next turn.",
                 StatusEffect.GuardedName => "Watched over by a guardian: takes 10% less damage from every source.",
                 StatusEffect.SilencedName => "Can't cast spells or use abilities (Summon Portal, Consume Grass, Syphon...). Attacks and items still work."

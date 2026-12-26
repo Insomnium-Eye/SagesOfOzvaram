@@ -543,6 +543,24 @@ namespace SagesOfOzvaram.Combat
         public int APCost { get; }
         public int MPCost { get; }
         public int Range { get; }                    // hex distance
+
+        /// <summary>
+        /// How far above/below the attacker's own height this move can reach, in Height-feature
+        /// units - on request ("An attack's range should also be represented by height... each
+        /// range value should translate to one height value"). Null (every move, unless set
+        /// here) means "use Range itself as the default" (see ResolvedHeightReachAbove/Below) -
+        /// melee included, with no special case ("lets set melee to 1, not 0.5, that was an
+        /// oversight on my part"). An explicit override (even 0.0) is for a move whose reach
+        /// doesn't track Range at all, e.g. the Gloamraven Ossuary's basic attack (0/0 - it has
+        /// to be at the same height as its target to hit it at all).
+        /// </summary>
+        public double? HeightReachAboveSelf { get; init; }
+        public double? HeightReachBelowSelf { get; init; }
+
+        /// <summary>Resolved HeightReachAboveSelf, defaulting to Range when not explicitly overridden.</summary>
+        public double ResolvedHeightReachAbove => HeightReachAboveSelf ?? Range;
+        /// <summary>Resolved HeightReachBelowSelf, defaulting to Range when not explicitly overridden.</summary>
+        public double ResolvedHeightReachBelow => HeightReachBelowSelf ?? Range;
         public DamageType DamageType { get; }         // which stat (DEF/RES) mitigates this hit
         public AttackAnimationType AnimationType { get; } // Slash (default - melee swing near the target) or Shooting (projectile from attacker to target) - see Game1's attack-animation spawning
 
@@ -970,9 +988,23 @@ namespace SagesOfOzvaram.Combat
         /// target this use (0/unknown = no bands/falloff applied) - only matters for a move with
         /// AccuracyBands or AccuracyFalloffPerTile set.
         /// </summary>
-        public float GetHitChance(BaseUnit attacker, BaseUnit target = null, Weapon sourceWeapon = null, int distanceTiles = 0)
+        /// <summary>
+        /// Accuracy swing per Height-feature unit of height difference between attacker and
+        /// target (e.g. shooting down at a lower target, or being shot at from below) - a
+        /// first-pass placeholder rate, on request ("No numbers in mind for now, lets just
+        /// test"). See GetHitChance's heightDifference parameter.
+        /// </summary>
+        public const float HeightAccuracyRatePerUnit = 0.05f;
+
+        public float GetHitChance(BaseUnit attacker, BaseUnit target = null, Weapon sourceWeapon = null, int distanceTiles = 0, double heightDifference = 0.0)
         {
             float chance = BaseAccuracy;
+
+            // Height & Flight, on request: shooting down at something lower is easier, shooting
+            // up at something higher is harder - heightDifference is signed (attacker's own
+            // height minus target's), already computed by the caller (see AttackResolver.
+            // ResolveAgainst) since only it has live map/position access.
+            chance += (float)heightDifference * HeightAccuracyRatePerUnit;
 
             if (AccuracyBands != null)
             {

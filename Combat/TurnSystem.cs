@@ -124,6 +124,12 @@ namespace SagesOfOzvaram.Combat
             CurrentUnit.TickStunBreakCooldown();
             CurrentUnit.TickBulwarkCooldown();
             CurrentUnit.TickSpeedReduction();
+
+            // Siltfin Mawpike's Submerged stealth, on request ("until the start of its next
+            // turn, assuming it's still in water") - clearing this lets
+            // Game1.ApplyAmphibiousTerrainEffects' own per-frame check reinstate Submerged again,
+            // starting the very next frame, if the unit is still standing in water right now.
+            CurrentUnit.StealthSuppressedUntilNextTurn = false;
             DispatchTimedEffects(StatusEffectTiming.StartOfTurn, CurrentUnit);
 
             if (CurrentUnit.IsFainted)
