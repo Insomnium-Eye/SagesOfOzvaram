@@ -73,6 +73,16 @@ namespace SagesOfOzvaram
                 }
             }
 
+            // Grab, on request ("the ossuary can move... making it so it can pick up a target,
+            // move it over a more dangerous tile, then drop it"): the captive shares whichever
+            // tile the grabber actually flew to, carried along for free by any kind of movement
+            // (walking, knockback, ...) this hook already covers - same shape Body Guard's own
+            // follow just above uses, just sharing the exact tile instead of staying adjacent,
+            // since the captive isn't walking under its own power at all.
+            var grabbing = unit.StatusEffects.FirstOrDefault(e => e.Name == "Grabbing" && e.GrabbedTarget != null && e.GrabbedTarget.IsAlive);
+            if (grabbing != null)
+                grabbing.GrabbedTarget.Position = _hexGrid.HexToWorld(tile.col, tile.row);
+
             var trap = _placedTraps.FirstOrDefault(t => _hexGrid.GetDistance(t.Tile.col, t.Tile.row, tile.col, tile.row) <= t.Range);
             if (trap != null)
             {

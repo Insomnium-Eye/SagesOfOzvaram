@@ -342,7 +342,10 @@ namespace SagesOfOzvaram.Units
             // general, since Meditating also sets that flag but is self-induced, not one of the
             // three named triggers - see ApplyKnockdown for the Knocked Down leg of this rule.
             if (effect.Name == "Stunned" || effect.Name == "Deep Sleep")
+            {
                 ForceDescendForIncapacitation();
+                ForceDropGrabbedTarget();
+            }
         }
 
         /// <summary>True if an active effect's BlocksFamilies includes `family` (e.g. Wet blocks "Burning") - ApplyStatusEffect refuses such an effect.</summary>
@@ -616,6 +619,40 @@ namespace SagesOfOzvaram.Units
             FlightAltitude = 0.0;
             if (fallDamage > 0)
                 TakeDamage(fallDamage, DamageType.Blunt);
+        }
+
+        /// <summary>Grab, on request: AP cost of the captive's own "Struggle" escape attempt (Game1.ExecuteStruggle) - a judgment call, same default flat cost most single-shot actions here use (Break Stun, Wake Up, ...).</summary>
+        public const int GrabStruggleAPCost = 1;
+
+        /// <summary>
+        /// Grab (the Gloamraven Ossuary's signature ability, on request - "architecturally
+        /// similar to... Pinning, but standalone"): ends this unit's own "Grabbing" hold, if it
+        /// has one - whether voluntary (Let Go), passive (the 20% per-turn chance while holding -
+        /// see Game1.ApplyGrabPassiveDrop), a forced drop (this unit becoming Stunned, Slept,
+        /// Knocked Back, or Knocked Down - "the momentum causes it to lose its grip," a WIDER
+        /// trigger list than ForceDescendForIncapacitation's own, since it includes Knocked Back -
+        /// see ApplyStatusEffect/ApplyKnockdown/AttackResolver.ResolveAgainst for the four call
+        /// sites), or a won Struggle. The captive falls from its current held altitude - fall
+        /// damage via the same HeightFallDamagePerUnit placeholder rate used for a forced
+        /// descent above, "no formula yet" per the GDD - and lands wherever it currently is,
+        /// since its Position already tracks this unit's own while held (see Game1.
+        /// OnUnitEnteredTile). A no-op if this unit isn't actually holding anyone.
+        /// </summary>
+        public void ForceDropGrabbedTarget()
+        {
+            var grabbing = StatusEffects.FirstOrDefault(e => e.Name == "Grabbing");
+            var captive = grabbing?.GrabbedTarget;
+            RemoveStatusEffect("Grabbing");
+            if (captive == null || !captive.IsAlive)
+                return;
+
+            captive.RemoveStatusEffect("Grabbed");
+            double heldAltitude = captive.FlightAltitude;
+            int fallDamage = (int)Math.Round(heldAltitude * HeightFallDamagePerUnit);
+            captive.FlightAltitude = 0.0;
+            GameLogger.Log($"[grab] {Name} drops {captive.Name} from {heldAltitude:0.#} units - {fallDamage} fall damage");
+            if (fallDamage > 0)
+                captive.TakeDamage(fallDamage, DamageType.Blunt);
         }
 
         /// <summary>
@@ -964,6 +1001,7 @@ namespace SagesOfOzvaram.Units
             IsKnockedDown = true;
             KnockdownStandUpAPCost = standUpApCost;
             ForceDescendForIncapacitation();
+            ForceDropGrabbedTarget();
 
             // IsKnockedDown/KnockdownStandUpAPCost above stay the actual mechanical state (every
             // real check - Move.GetHitChance's -75%, TurnMenuBuilder's Move->Stand Up swap,

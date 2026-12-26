@@ -891,6 +891,7 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
             _turnSystem.UnitTurnStarted += ApplyAllyAuras;
+            _turnSystem.UnitTurnStarted += ApplyGrabPassiveDrop;
             _turnSystem.UnitTurnStarted += TickWeather;
             _turnSystem.UnitTurnEnded += RainEndOfTurnSweep;
             _turnSystem.UnitTurnStarted += TickFireAndFlames;
@@ -1016,6 +1017,7 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnStarted += CheckWildAnimalSpawn;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
             _turnSystem.UnitTurnStarted += ApplyAllyAuras;
+            _turnSystem.UnitTurnStarted += ApplyGrabPassiveDrop;
             _turnSystem.UnitTurnStarted += TickWeather;
             _turnSystem.UnitTurnEnded += RainEndOfTurnSweep;
             _turnSystem.UnitTurnStarted += TickFireAndFlames;
@@ -2414,6 +2416,7 @@ namespace SagesOfOzvaram
                 _turnSystem.UnitTurnStarted += LogUnitAggro;
                 _turnSystem.UnitTurnStarted += ApplyManaAuras;
                 _turnSystem.UnitTurnStarted += ApplyAllyAuras;
+                _turnSystem.UnitTurnStarted += ApplyGrabPassiveDrop;
                 _turnSystem.UnitTurnStarted += ResetCombatMessageCount;
                 LogUnitTurnDivider(_turnSystem.CurrentUnit); // the constructor already starts the first (only) unit's turn before this subscription could catch it
                 LogUnitAggro(_turnSystem.CurrentUnit);
@@ -3058,6 +3061,20 @@ namespace SagesOfOzvaram
                 _playerUnit.FlightAltitude = Math.Max(0.0, _playerUnit.FlightAltitude - 1.0);
                 ShowCombatMessage($"{_playerUnit.Name} descends.");
                 _turnMenuIndex = 0;
+            }
+            else if (optionId == "LetGo")
+            {
+                // Voluntary release - free (no AP cost, same as Pinning's own "Release"), but
+                // still drops the captive with fall damage like any other release.
+                var grabbing = _playerUnit.StatusEffects.FirstOrDefault(e => e.Name == "Grabbing");
+                string captiveName = grabbing?.GrabbedTarget?.Name ?? "its target";
+                _playerUnit.ForceDropGrabbedTarget();
+                ShowCombatMessage($"{_playerUnit.Name} lets go of {captiveName}.");
+                _turnMenuIndex = 0;
+            }
+            else if (optionId == "Struggle")
+            {
+                ExecuteStruggle();
             }
         }
 
@@ -4696,6 +4713,12 @@ namespace SagesOfOzvaram
             if (ability.IsBulwark)
             {
                 ExecuteBulwark(ability);
+                return;
+            }
+
+            if (ability.IsGrab)
+            {
+                CastGrab(ability);
                 return;
             }
 
@@ -6549,6 +6572,8 @@ namespace SagesOfOzvaram
 
                 if (_pendingMove.IsBeastBond)
                     ExecuteBeastBond(target);
+                else if (_pendingMove.IsGrab)
+                    ExecuteGrab(target);
                 else if (_pendingMove.IsTargetedHeal)
                     ExecuteTargetedHeal(target);
                 else if (_pendingMove.IsAggroReduction)
@@ -6672,6 +6697,145 @@ namespace SagesOfOzvaram
                 RemoveCardFromHand(_pendingSpellCard);
 
             CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// Grab (the Gloamraven Ossuary's signature Ability, on request): opens targeting with
+        /// every OTHER living unit within Range, same shape CastTargetedHeal/CastBeastBond
+        /// already use. The real AP cost is height-difference-scaled and isn't known until a
+        /// target is actually picked (ExecuteGrab) - this only checks the cheapest possible case
+        /// (the 1 AP floor, same height) up front; a target that'd actually cost more refuses
+        /// cleanly in ExecuteGrab instead, with nothing spent either way until it goes through.
+        /// </summary>
+        private void CastGrab(Move ability)
+        {
+            if (_playerUnit.CurrentAP < 1)
+            {
+                ShowCombatMessage($"Not enough AP for {ability.Name}.");
+                return;
+            }
+
+            var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            int range = ability.GetEffectiveRange(_playerUnit, null);
+            _allyTargetCandidates = _units.Where(u => u.IsAlive && u != _playerUnit
+                    && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
+                .ToList();
+            if (_allyTargetCandidates.Count == 0)
+            {
+                ShowCombatMessage($"No target within range for {ability.Name}.");
+                return;
+            }
+
+            _pendingMove = ability;
+            _pendingSpellCard = null;
+            _allyTargetModeActive = true;
+        }
+
+        /// <summary>
+        /// Grab resolved against `target`: AP cost is `ceil(|OssuaryHeight - TargetHeight|)`,
+        /// floored at 1 even at equal height (judgment calls on the rounding/floor, per the GDD -
+        /// not yet confirmed), refusing cleanly (nothing spent) if that's more than the Ossuary
+        /// can currently afford. On success, the Ossuary swoops onto the target's own tile
+        /// (sharing it, same as Pinning's own Leap Onto Unit already does) and its own
+        /// FlightAltitude is set to match the target's, then +1 more (a free Ascend, no extra
+        /// AP) - the target's own FlightAltitude rises to match, "carried." Both sides get a
+        /// linked StatusEffect (Grabbing/Grabbed - see StatusEffect.GrabbedTarget/GrabbedBy).
+        /// </summary>
+        private void ExecuteGrab(BaseUnit target)
+        {
+            if (!target.IsAlive)
+            {
+                CancelAllyTarget(returnToCardMenu: false);
+                return;
+            }
+
+            var ossuaryHex = _hexGrid.WorldToHex(_playerUnit.Position);
+            var targetHex = _hexGrid.WorldToHex(target.Position);
+            double ossuaryHeight = (_map.GetTile(ossuaryHex.col, ossuaryHex.row)?.Height ?? 0.0) + _playerUnit.FlightAltitude;
+            double targetHeight = (_map.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0) + target.FlightAltitude;
+            int apCost = Math.Max(1, (int)Math.Ceiling(Math.Abs(ossuaryHeight - targetHeight)));
+            if (apCost > _playerUnit.CurrentAP)
+            {
+                ShowCombatMessage($"{_playerUnit.Name} can't afford to grab {target.Name} from this height ({apCost} AP needed).");
+                CancelAllyTarget(returnToCardMenu: false);
+                return;
+            }
+
+            _playerUnit.SpendAP(apCost);
+
+            double finalAltitude = target.FlightAltitude + 1.0;
+            _playerUnit.Position = target.Position;
+            _playerUnit.FlightAltitude = finalAltitude;
+            target.FlightAltitude = finalAltitude;
+
+            // Buff on the grabber (beneficial to it - same convention Pinning's own "Pinning"
+            // effect already uses), Affliction on the captive (harmful) - the two sides of one
+            // link, same asymmetry Pinning/"Knocked Down" already establish for that mechanic.
+            _playerUnit.ApplyStatusEffect(new StatusEffect { Name = "Grabbing", Type = StatusEffectType.Buff, GrabbedTarget = target, Source = _playerUnit });
+            target.ApplyStatusEffect(new StatusEffect { Name = "Grabbed", Type = StatusEffectType.Affliction, GrabbedBy = _playerUnit, Source = _playerUnit });
+
+            ShowCombatMessage($"{_playerUnit.Name} swoops down and grabs {target.Name}, carrying it {finalAltitude:0.#} units ({finalAltitude * 2:0.#}m) up!");
+            CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// The captive's own counter-option on its turn (TurnMenuBuilder's "Grabbed" branch): an
+        /// escape-chance roll reusing Disarm's exact STR-based curve (AttackResolver.
+        /// ResolveAgainst's DisarmsOnHit branch), roles mapped as (struggler's STR) vs (Ossuary's
+        /// STR) instead of (attacker) vs (target) - confirmed standalone on request, not a
+        /// retrofit onto Pinning's own victim. A won Struggle drops the captive the same way any
+        /// other release does (fall damage included) via BaseUnit.ForceDropGrabbedTarget.
+        /// </summary>
+        private void ExecuteStruggle()
+        {
+            var grabbed = _playerUnit.StatusEffects.FirstOrDefault(e => e.Name == "Grabbed");
+            var ossuary = grabbed?.GrabbedBy;
+            if (ossuary == null || !ossuary.IsAlive)
+            {
+                _playerUnit.RemoveStatusEffect("Grabbed");
+                _turnMenuIndex = 0;
+                return;
+            }
+
+            _playerUnit.SpendAP(BaseUnit.GrabStruggleAPCost);
+
+            int strDiff = ossuary.EffectiveStrength - _playerUnit.EffectiveStrength;
+            float struggleChance = strDiff < 0 ? 1f : strDiff == 0 ? 0.95f : 0.95f - Math.Min(strDiff, 20) / 20f * 0.94f;
+
+            if (Dice.Chance(_deckRandom, struggleChance, $"{_playerUnit.Name} struggles free of {ossuary.Name}"))
+            {
+                ossuary.ForceDropGrabbedTarget();
+                ShowCombatMessage($"{_playerUnit.Name} struggles free of {ossuary.Name}'s grip!");
+            }
+            else
+            {
+                ShowCombatMessage($"{_playerUnit.Name} fails to break free of {ossuary.Name}'s grip.");
+            }
+            _turnMenuIndex = 0;
+        }
+
+        /// <summary>
+        /// Grab's passive risk, on request: "If the Ossuary ends its turn while holding on to its
+        /// target, each unit's turn there's a 20% chance the ossuary drops its target." Subscribed
+        /// to TurnSystem.UnitTurnStarted right alongside ApplyAllyAuras/ApplyManaAuras - the very
+        /// FIRST UnitTurnStarted event fired after a grab began IS the moment the Ossuary's own
+        /// turn just ended (that's what triggered it), so no separate "has it ended at least one
+        /// turn yet" arming flag is needed: every firing while a grab is active is a legitimate
+        /// roll opportunity.
+        /// </summary>
+        private const float GrabPassiveDropChance = 0.20f;
+
+        private void ApplyGrabPassiveDrop(BaseUnit unitWhoseTurnStarted)
+        {
+            foreach (var grabber in _units.Where(u => u.IsAlive && u.StatusEffects.Any(e => e.Name == "Grabbing")).ToList())
+            {
+                var captiveName = grabber.StatusEffects.FirstOrDefault(e => e.Name == "Grabbing")?.GrabbedTarget?.Name ?? "its target";
+                if (Dice.Chance(_deckRandom, GrabPassiveDropChance, $"{grabber.Name} loses its grip on {captiveName}"))
+                {
+                    grabber.ForceDropGrabbedTarget();
+                    ShowCombatMessage($"{grabber.Name} loses its grip on {captiveName}!");
+                }
+            }
         }
 
         /// <summary>

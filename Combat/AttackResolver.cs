@@ -791,6 +791,13 @@ namespace SagesOfOzvaram.Combat
                     outcome.KnockbackCollisions = push.Value.Result.Collisions;
                     outcome.KnockbackPath = push.Value.Result.Path;
                     outcome.KnockbackSeverity = push.Value.Severity;
+
+                    // Grab, on request: "if the ossuary is stunned, slept, or knocked back, it
+                    // should let go immediately... the momentum causes it to lose its grip" -
+                    // unlike the general flying-grounding rule (Stun/Sleep/Knocked Down only),
+                    // this trigger list also includes Knocked Back. A no-op if `target` (the one
+                    // just pushed) isn't actually holding anyone.
+                    target.ForceDropGrabbedTarget();
                 }
             }
 

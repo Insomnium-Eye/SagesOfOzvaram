@@ -566,6 +566,8 @@ namespace SagesOfOzvaram
                 "Weak Root" => "Rooted in place and unable to dodge.",
                 "Weak Blind" => "Vision clouded: attacks are less accurate.",
                 "Pinning" => "Holding a target pinned to the ground.",
+                "Grabbing" => $"Holding {effect.GrabbedTarget?.Name ?? "a target"} aloft in its talons.",
+                "Grabbed" => $"Held aloft in {effect.GrabbedBy?.Name ?? "its"}'s talons - can Struggle to break free.",
                 _ => null,
             };
         }

@@ -659,6 +659,18 @@ namespace SagesOfOzvaram.Combat
         public BaseUnit PinnedTarget;
 
         /// <summary>
+        /// Grab (the Gloamraven Ossuary's signature ability, on request - "architecturally
+        /// similar to... Pinning, but standalone, not sharing its code"): the "Grabbing" effect's
+        /// own side of the link - the unit this effect's caster currently has in its talons.
+        /// Unused by every other effect. See Game1's Grab region (CastGrab/ExecuteGrab/
+        /// TurnMenuBuilder's own "Grabbing" branch) and GrabbedBy below for the captive's side.
+        /// </summary>
+        public BaseUnit GrabbedTarget;
+
+        /// <summary>The "Grabbed" effect's own side of the link - the unit currently holding the unit this effect is attached to. The mirror of GrabbedTarget, living on the CAPTIVE's own StatusEffect instead of the grabber's. Unused by every other effect.</summary>
+        public BaseUnit GrabbedBy;
+
+        /// <summary>
         /// Body Guard, on request: the "Body Guarding {ward}" effect's own side of the link -
         /// the ally/neutral unit this effect's caster is currently guarding. Unused by every
         /// other effect. The effect names are per-pair (dynamic), unlike "Pinning"'s fixed name,

@@ -637,6 +637,7 @@ namespace SagesOfOzvaram.Combat
         public bool IsSummonPortal { get; }          // true = conjures a Generic Portal on an empty tile within Range instead of attacking - an Ability (see Combat.AbilityCatalog), not a SpellCard/racial move, granted innately by Rank/Race/unit identity rather than drawn/equipped. Same cost/range/mechanics as Phase 1 of Game1.CastSummon, just standalone - handled by Game1.CastSummonPortal, not AttackResolver or SpellCaster
         public bool IsConsume { get; }               // true = eats the caster's own tile's grass object (Maps.Tile.HasGrassObject - on request, every grass tile always has one) instead of attacking, leaving a Mana Powder item behind to pick up (e.g. the Aetherfluff Beetle's Consume) - no targeting needed (always the caster's own tile), handled by Game1.ExecuteConsume, not AttackResolver - also excluded from GetUsableAttacks' AI candidate list, same reason IsLeap already is
         public bool IsBulwark { get; }               // true = locks the caster into an immobile stance (StatusEffect.PreventsMovement) with 99% damage reduction (DamageTakenReductionPercent) until the start of its next turn, on a 2-turn cooldown (BaseUnit.BulwarkCooldownRemaining) - an Ability (see Combat.AbilityCatalog), not a SpellCard/racial move, granted by Race (the Mireback Slogger's own Bulwark, on request). No targeting needed (always self) - handled by Game1.ExecuteBulwark, not AttackResolver or SpellCaster
+        public bool IsGrab { get; }                  // true = Grab (the Gloamraven Ossuary's signature Ability, on request): targets a living unit within Range the same ally-targeting-step shape IsBeastBond/IsTargetedHeal already use (Game1's _allyTargetModeActive) - the real AP cost is height-difference-scaled (not this Move's own declared APCost, which is just the 1-AP floor for menu-affordability purposes), computed and charged in Game1.ExecuteGrab, not AttackResolver or SpellCaster
         public bool HitsLine { get; }                // true = pierces through the primary target and out the other side, hitting every unit near the straight line from the attacker through the target out to Range (e.g. Piercing Shot) - targeting itself is unchanged (still just "pick one target within range"), the piercing is AttackResolver's own target-list expansion after that pick - see AttackResolver.PathChecker
         public bool IsBeastBond { get; }             // true = lets the caster pick one of its OWN tamed beasts (BaseUnit.Owner == caster) within Range to grant StrengthBuff/SpeedBuff to for StatusDurationTurns (e.g. Beast Bond) - refuses outright, no AP/MP spent, if the caster has no living tamed beast at all ("Requires an active Tame Beast"). Same ally-targeting-step shape IsAllyShield already uses (Game1's _allyTargetModeActive), just restricted to the caster's own beasts instead of every ally in range - handled by Game1.CastBeastBond/ExecuteBeastBond, not AttackResolver or SpellCaster
 
@@ -697,7 +698,7 @@ namespace SagesOfOzvaram.Combat
                     List<(int MinDistance, int MaxDistance, float Accuracy)> accuracyBands = null,
                     AmmoType? requiredAmmoType = null, AttackAnimationType animationType = AttackAnimationType.Slash,
                     bool isBlink = false, bool isManaShield = false, bool isAllyShield = false, bool isSleepSpell = false, bool isMeditateSpell = false,
-                    bool isConjurePotions = false, bool curesBleed = false, bool isTameBeast = false, bool isPlaceTrap = false, bool isLeap = false, bool isReshuffle = false, bool isSummonPortal = false, bool isConsume = false, bool isBulwark = false,
+                    bool isConjurePotions = false, bool curesBleed = false, bool isTameBeast = false, bool isPlaceTrap = false, bool isLeap = false, bool isReshuffle = false, bool isSummonPortal = false, bool isConsume = false, bool isBulwark = false, bool isGrab = false,
                     bool isMultiShot = false, WeaponType[] requiredWeaponTypes = null, bool hitsLine = false,
                     int strengthBuff = 0, int accuracyBuff = 0, int defenseBuff = 0, int resistanceBuff = 0, int intelligenceBuff = 0,
                     int invisibilityRevealRange = 0, bool isBeastBond = false, int speedBuff = 0,
@@ -770,6 +771,7 @@ namespace SagesOfOzvaram.Combat
             IsSummonPortal = isSummonPortal;
             IsConsume = isConsume;
             IsBulwark = isBulwark;
+            IsGrab = isGrab;
             IsMultiShot = isMultiShot;
             RequiredWeaponTypes = requiredWeaponTypes;
             HitsLine = hitsLine;
@@ -817,7 +819,7 @@ namespace SagesOfOzvaram.Combat
                 AccuracyBands,
                 RequiredAmmoType, AnimationType,
                 IsBlink, IsManaShield, IsAllyShield, IsSleepSpell, IsMeditateSpell,
-                IsConjurePotions, CuresBleed, IsTameBeast, IsPlaceTrap, IsLeap, IsReshuffle, IsSummonPortal, IsConsume, IsBulwark,
+                IsConjurePotions, CuresBleed, IsTameBeast, IsPlaceTrap, IsLeap, IsReshuffle, IsSummonPortal, IsConsume, IsBulwark, IsGrab,
                 IsMultiShot, RequiredWeaponTypes, HitsLine,
                 StrengthBuff, AccuracyBuff, DefenseBuff, ResistanceBuff, IntelligenceBuff,
                 InvisibilityRevealRange, IsBeastBond, SpeedBuff,

@@ -60,6 +60,43 @@ namespace SagesOfOzvaram.Combat
                 return options;
             }
 
+            // Grab (the Gloamraven Ossuary's signature ability, on request - "architecturally
+            // similar to... Pinning, but standalone"): the GRABBER's own side - its turn menu
+            // collapses to just Ascend/Move/Let Go while it's holding a captive (no Descend - it
+            // has to go up for damage; no Attack - talons are full). Mirrors Pinning's own
+            // early-return shape above, just under a different status name.
+            var grabbing = unit.StatusEffects.FirstOrDefault(e => e.Name == "Grabbing" && e.GrabbedTarget != null && e.GrabbedTarget.IsAlive);
+            if (grabbing != null)
+            {
+                var grabOptions = new List<TurnMenuOption>();
+                if (unit.CurrentAP >= 1)
+                    grabOptions.Add(new TurnMenuOption { Id = "Ascend", Label = "Ascend" });
+                if (unit.Speed > 1 && unit.CurrentAP > 0 && !unit.StatusEffects.Any(e => e.PreventsMovement))
+                {
+                    var start = grid.WorldToHex(unit.Position);
+                    var occupied = allUnits.Where(u => u != unit).Select(u => grid.WorldToHex(u.Position)).ToHashSet();
+                    bool canMove = grid.GetNeighbors(start.col, start.row)
+                        .Any(hex => Pathfinder.IsPassable(grid, map, hex.col, hex.row, occupied));
+                    if (canMove)
+                        grabOptions.Add(new TurnMenuOption { Id = "Move", Label = "Move" });
+                }
+                grabOptions.Add(new TurnMenuOption { Id = "LetGo", Label = "Let Go" });
+                return grabOptions;
+            }
+
+            // Grab, the CAPTIVE's own side: held aloft in the Ossuary's talons, its own turn menu
+            // collapses to just Struggle (an escape-chance roll, see Game1.ExecuteStruggle) and
+            // End - nothing else is reachable while held.
+            var grabbed = unit.StatusEffects.FirstOrDefault(e => e.Name == "Grabbed" && e.GrabbedBy != null && e.GrabbedBy.IsAlive);
+            if (grabbed != null)
+            {
+                var captiveOptions = new List<TurnMenuOption>();
+                if (unit.CurrentAP >= BaseUnit.GrabStruggleAPCost)
+                    captiveOptions.Add(new TurnMenuOption { Id = "Struggle", Label = "Struggle" });
+                captiveOptions.Add(new TurnMenuOption { Id = "End", Label = "End" });
+                return captiveOptions;
+            }
+
             // Attack: shown only if the unit actually has a move it can afford right now - its
             // race's innate move is always in AvailableMoves (see RaceAttacks), but AP cost
             // varies per move/weapon-switch, so this is a real affordability check, not an

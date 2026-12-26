@@ -86,6 +86,19 @@ namespace SagesOfOzvaram.Combat
             apCost: 1, mpCost: 0, range: 0, baseAccuracy: 1f, baseDamage: 0, isBulwark: true);
 
         /// <summary>
+        /// The Gloamraven Ossuary's signature ability, on request (Height &amp; Flight's Grab
+        /// kit - see the GDD). No accuracy roll (guaranteed once in range) and no fixed AP cost -
+        /// `apCost: 1` here is just the floor for the menu's own affordability check
+        /// (TurnMenuBuilder); the REAL cost, scaled by the height difference between the Ossuary
+        /// and whichever target is actually picked, is computed in Game1.ExecuteGrab. Targets any
+        /// OTHER living unit within Range via the same ally-targeting-step shape IsBeastBond/
+        /// IsTargetedHeal already use (Game1.CastGrab/ExecuteGrab), not AttackResolver.
+        /// </summary>
+        public static readonly Move Grab = new Move(
+            "Grab", "Swoops down and seizes a target in its talons, carrying it aloft to drop.",
+            apCost: 1, mpCost: 0, range: 2, baseAccuracy: 1f, baseDamage: 0, isGrab: true);
+
+        /// <summary>
         /// Every ability `unit` currently has access to RIGHT NOW - by Rank (Elite/Hero get
         /// Summon Portal) and, for Consume Grass specifically, by Race AND whether `standingOnGrass`
         /// is true this instant (computed by the caller - Game1.OpenAbilitiesMenu/
@@ -112,6 +125,9 @@ namespace SagesOfOzvaram.Combat
 
             if (unit.Race == Race.MirebackSlogger)
                 abilities.Add((Bulwark, AbilitySource.Race));
+
+            if (unit.Race == Race.GloamravenOssuary)
+                abilities.Add((Grab, AbilitySource.Race));
 
             return abilities;
         }
