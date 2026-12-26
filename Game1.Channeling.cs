@@ -276,6 +276,8 @@ namespace SagesOfOzvaram
                 BuildDamageCalcLines(move, outcomes));
             ShowCounterAttacks(outcomes);
             ApplyDisarms(outcomes);
+            ApplyFireIgnitions(outcomes);
+            ApplyBrambleDestruction(outcomes);
 
             int treeDamage = move.GetDamage(caster);
             foreach (var hex in _hexGrid.GetNeighbors(tile.col, tile.row))
@@ -338,6 +340,8 @@ namespace SagesOfOzvaram
                 BuildDamageCalcLines(move, outcomes));
             ShowCounterAttacks(outcomes);
             ApplyDisarms(outcomes);
+            ApplyFireIgnitions(outcomes);
+            ApplyBrambleDestruction(outcomes);
 
             if (card != null)
                 RemoveCardFromHand(card);
@@ -386,6 +390,8 @@ namespace SagesOfOzvaram
                 BuildDamageCalcLines(move, outcomes));
             ShowCounterAttacks(outcomes);
             ApplyDisarms(outcomes);
+            ApplyFireIgnitions(outcomes);
+            ApplyBrambleDestruction(outcomes);
 
             if (card != null)
                 RemoveCardFromHand(card);

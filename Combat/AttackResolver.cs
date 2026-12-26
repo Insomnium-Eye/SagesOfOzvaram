@@ -44,6 +44,9 @@ namespace SagesOfOzvaram.Combat
         /// <summary>Disarm: true = either the STR-based chance roll failed, or the target had no weapon equipped to begin with - distinct from a miss, since the hit itself still landed.</summary>
         public bool DisarmFailed { get; set; }
 
+        /// <summary>Move.TileIgniteChance's roll landed on this hit - Game1.ApplyFireIgnitions turns this into a real Game1.TryIgniteTile call on the Target's own tile (AttackResolver has no map/GrassPatch state of its own to touch directly).</summary>
+        public bool IgnitesTargetTile { get; set; }
+
         /// <summary>True if this hit came from a chain jump (Chain Lightning) rather than the primary target.</summary>
         public bool Chained { get; set; }
 
@@ -744,6 +747,12 @@ namespace SagesOfOzvaram.Combat
                 // Aggro System: placing an affliction reduces 1 aggro from the target (and
                 // generates 1 toward the attacker) - see ApplyAfflictionPlacementAggro.
                 target.ApplyAfflictionPlacementAggro(attacker);
+            }
+
+            if (target.IsAlive && move.TileIgniteChance > 0f
+                && Dice.Chance(Rng, move.TileIgniteChance, $"{move.Name} ignites {target.Name}'s tile"))
+            {
+                outcome.IgnitesTargetTile = true;
             }
 
             if (target.IsAlive && Dice.Chance(Rng, move.GetKnockdownChance(attacker, target), $"{move.Name} knocks down {target.Name}"))

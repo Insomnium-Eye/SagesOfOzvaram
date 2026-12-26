@@ -120,10 +120,28 @@ namespace SagesOfOzvaram.Combat
                 baseAccuracy: 0.70f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f,
                 knockbackBase: 1, knockbackDamagePerTile: 3) { AttackType = AttackType.Melee } },
 
-            [Race.LanternmothCinderwing] = new List<Move> { new Move(
-                "Cinder Dust", "Scatters a glowing, faintly searing dust at range.",
-                apCost: 1, mpCost: 0, range: 3,
-                baseAccuracy: 0.80f, baseDamage: 2, damageType: DamageType.Magical, intelligenceDivisor: 3.2f) { AttackType = AttackType.Ranged } },
+            // Ember Spray added on request: "give it one mid-range fire attack which deals a
+            // small amount of fire damage, and has a chance to burn the unit and/or the tile."
+            // Mid-range: 4, a tile further than Cinder Dust's own 3. Small Fire damage (2 +
+            // INT/4, weaker scaling than Cinder Dust's INT/3.2 since this move's value is split
+            // with its two burn chances): 35% Weak Burning on the unit (InflictsStatusEffect/
+            // StatusEffectChance, same mechanism Flame Burst already uses) and, independently,
+            // a 25% chance to ignite the target's own tile (new Move.TileIgniteChance/
+            // AttackOutcome.IgnitesTargetTile/Game1.ApplyFireIgnitions - Flame Burst's own
+            // IgnitesGrassInRadius is unconditional and radius-based, so it couldn't be reused
+            // as-is for a single-target, chance-gated burn).
+            [Race.LanternmothCinderwing] = new List<Move> {
+                new Move(
+                    "Cinder Dust", "Scatters a glowing, faintly searing dust at range.",
+                    apCost: 1, mpCost: 0, range: 3,
+                    baseAccuracy: 0.80f, baseDamage: 2, damageType: DamageType.Magical, intelligenceDivisor: 3.2f) { AttackType = AttackType.Ranged },
+                new Move(
+                    "Ember Spray", "Flings a spray of glowing embers that can catch flesh, grass, or both alight.",
+                    apCost: 1, mpCost: 0, range: 4,
+                    baseAccuracy: 0.75f, baseDamage: 2, damageType: DamageType.Fire, intelligenceDivisor: 4f,
+                    inflictsStatusEffect: "Weak Burning", statusEffectChance: 0.35f, statusDurationTurns: 5)
+                    { AttackType = AttackType.Ranged, TileIgniteChance = 0.25f },
+            },
 
             [Race.Brambleboar] = new List<Move> { new Move(
                 "Gore", "A thorn-backed charge that tears flesh and leaves it bleeding.",

@@ -320,6 +320,19 @@ namespace SagesOfOzvaram.Combat
         public string HealsDoubleForType { get; init; }
 
         /// <summary>
+        /// Chance (0-1) this hit ALSO ignites the target's own tile (Game1.TryIgniteTile,
+        /// directFire: true - the same grass-ignition primitive Flame Burst's always-on
+        /// IgnitesGrassInRadius uses, just gated by a per-hit roll instead of unconditional and
+        /// aimed at the single target's tile instead of a radius). On request, Lanternmoth
+        /// Cinderwing's new fire attack: "a chance to burn the unit and/or the tile" - the
+        /// unit-burn half is just the existing InflictsStatusEffect "Weak Burning"/
+        /// StatusEffectChance, rolled independently of this. Resolved in
+        /// AttackResolver.ResolveAgainst (sets AttackOutcome.IgnitesTargetTile), applied by
+        /// Game1.ApplyFireIgnitions since AttackResolver has no map/GrassPatch state of its own.
+        /// </summary>
+        public float TileIgniteChance { get; init; }
+
+        /// <summary>
         /// Pull to caster (e.g. Mercy Reach): the targeted ally is pulled to a free tile adjacent
         /// to the caster, passing through every tile on the way (the movement rule, see
         /// Game1.Movement.cs). Handled in Game1.ExecuteTargetedHeal.
@@ -605,6 +618,7 @@ namespace SagesOfOzvaram.Combat
         public bool IsReshuffle { get; }             // true = shuffles every card in the caster's class discard pile back into their deck, each one cloned with its MP cost +1 (see Move.WithMPCostIncrease) - auto-granted to a hand once that class's deck AND hand are both empty (Game1.EnsureReshuffleCardIfNeeded), never drawn normally (not part of SpellCatalog.AllCards) - handled by Game1.CastReshuffle, not AttackResolver or SpellCaster
         public bool IsSummonPortal { get; }          // true = conjures a Generic Portal on an empty tile within Range instead of attacking - an Ability (see Combat.AbilityCatalog), not a SpellCard/racial move, granted innately by Rank/Race/unit identity rather than drawn/equipped. Same cost/range/mechanics as Phase 1 of Game1.CastSummon, just standalone - handled by Game1.CastSummonPortal, not AttackResolver or SpellCaster
         public bool IsConsume { get; }               // true = eats the caster's own tile's grass object (Maps.Tile.HasGrassObject - on request, every grass tile always has one) instead of attacking, leaving a Mana Powder item behind to pick up (e.g. the Aetherfluff Beetle's Consume) - no targeting needed (always the caster's own tile), handled by Game1.ExecuteConsume, not AttackResolver - also excluded from GetUsableAttacks' AI candidate list, same reason IsLeap already is
+        public bool IsBulwark { get; }               // true = locks the caster into an immobile stance (StatusEffect.PreventsMovement) with 99% damage reduction (DamageTakenReductionPercent) until the start of its next turn, on a 2-turn cooldown (BaseUnit.BulwarkCooldownRemaining) - an Ability (see Combat.AbilityCatalog), not a SpellCard/racial move, granted by Race (the Mireback Slogger's own Bulwark, on request). No targeting needed (always self) - handled by Game1.ExecuteBulwark, not AttackResolver or SpellCaster
         public bool HitsLine { get; }                // true = pierces through the primary target and out the other side, hitting every unit near the straight line from the attacker through the target out to Range (e.g. Piercing Shot) - targeting itself is unchanged (still just "pick one target within range"), the piercing is AttackResolver's own target-list expansion after that pick - see AttackResolver.PathChecker
         public bool IsBeastBond { get; }             // true = lets the caster pick one of its OWN tamed beasts (BaseUnit.Owner == caster) within Range to grant StrengthBuff/SpeedBuff to for StatusDurationTurns (e.g. Beast Bond) - refuses outright, no AP/MP spent, if the caster has no living tamed beast at all ("Requires an active Tame Beast"). Same ally-targeting-step shape IsAllyShield already uses (Game1's _allyTargetModeActive), just restricted to the caster's own beasts instead of every ally in range - handled by Game1.CastBeastBond/ExecuteBeastBond, not AttackResolver or SpellCaster
 
@@ -665,7 +679,7 @@ namespace SagesOfOzvaram.Combat
                     List<(int MinDistance, int MaxDistance, float Accuracy)> accuracyBands = null,
                     AmmoType? requiredAmmoType = null, AttackAnimationType animationType = AttackAnimationType.Slash,
                     bool isBlink = false, bool isManaShield = false, bool isAllyShield = false, bool isSleepSpell = false, bool isMeditateSpell = false,
-                    bool isConjurePotions = false, bool curesBleed = false, bool isTameBeast = false, bool isPlaceTrap = false, bool isLeap = false, bool isReshuffle = false, bool isSummonPortal = false, bool isConsume = false,
+                    bool isConjurePotions = false, bool curesBleed = false, bool isTameBeast = false, bool isPlaceTrap = false, bool isLeap = false, bool isReshuffle = false, bool isSummonPortal = false, bool isConsume = false, bool isBulwark = false,
                     bool isMultiShot = false, WeaponType[] requiredWeaponTypes = null, bool hitsLine = false,
                     int strengthBuff = 0, int accuracyBuff = 0, int defenseBuff = 0, int resistanceBuff = 0, int intelligenceBuff = 0,
                     int invisibilityRevealRange = 0, bool isBeastBond = false, int speedBuff = 0,
@@ -737,6 +751,7 @@ namespace SagesOfOzvaram.Combat
             IsReshuffle = isReshuffle;
             IsSummonPortal = isSummonPortal;
             IsConsume = isConsume;
+            IsBulwark = isBulwark;
             IsMultiShot = isMultiShot;
             RequiredWeaponTypes = requiredWeaponTypes;
             HitsLine = hitsLine;
@@ -784,7 +799,7 @@ namespace SagesOfOzvaram.Combat
                 AccuracyBands,
                 RequiredAmmoType, AnimationType,
                 IsBlink, IsManaShield, IsAllyShield, IsSleepSpell, IsMeditateSpell,
-                IsConjurePotions, CuresBleed, IsTameBeast, IsPlaceTrap, IsLeap, IsReshuffle, IsSummonPortal, IsConsume,
+                IsConjurePotions, CuresBleed, IsTameBeast, IsPlaceTrap, IsLeap, IsReshuffle, IsSummonPortal, IsConsume, IsBulwark,
                 IsMultiShot, RequiredWeaponTypes, HitsLine,
                 StrengthBuff, AccuracyBuff, DefenseBuff, ResistanceBuff, IntelligenceBuff,
                 InvisibilityRevealRange, IsBeastBond, SpeedBuff,
@@ -801,7 +816,7 @@ namespace SagesOfOzvaram.Combat
               AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale,
               HealType = HealType, AggroReduction = AggroReduction, AggroGeneration = AggroGeneration, IsCleanse = IsCleanse, TargetedBuff = TargetedBuff,
               RevealRadius = RevealRadius, RevealTurns = RevealTurns, LightBeamTurns = LightBeamTurns,
-              HealIntelligenceDivisor = HealIntelligenceDivisor, HealsDoubleForType = HealsDoubleForType, PullsToCaster = PullsToCaster, IncludesCaster = IncludesCaster,
+              HealIntelligenceDivisor = HealIntelligenceDivisor, HealsDoubleForType = HealsDoubleForType, TileIgniteChance = TileIgniteChance, PullsToCaster = PullsToCaster, IncludesCaster = IncludesCaster,
               DamageByTargetAggro = DamageByTargetAggro, AggroDamagePercentPerInt = AggroDamagePercentPerInt,
               HealAuraRadius = HealAuraRadius, HealAuraBase = HealAuraBase, HealAuraIntDivisor = HealAuraIntDivisor, HealAuraUpkeepMP = HealAuraUpkeepMP,
               EmpowersNextMeleeAttack = EmpowersNextMeleeAttack, NextMeleeAttackBonusDamage = NextMeleeAttackBonusDamage, NextMeleeAttackBonusIntDivisor = NextMeleeAttackBonusIntDivisor,

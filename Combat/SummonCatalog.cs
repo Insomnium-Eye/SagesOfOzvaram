@@ -59,7 +59,7 @@ namespace SagesOfOzvaram.Combat
             "Lanternmoth Cinderwing",
             manaCost: 6,
             unitType: "Beast",
-            description: "A luminous cave moth that glows with old magic, spreading small bursts of mana and calm to nearby allies.",
+            description: "A luminous cave moth that glows with old magic, spreading small bursts of mana, healing, and calm to nearby allies. Ember Spray can also set a target - or its tile - alight.",
             attack: 3, intelligence: 8, defense: 4, resistance: 8, accuracy: 7, evasion: 7, speed: 7,
             minDamage: 2, maxDamage: 7, hp: 12,
             artAssetPath: "imgs/Cards/Summons/GenericSummon_CardArt");
@@ -68,9 +68,9 @@ namespace SagesOfOzvaram.Combat
             "Brambleboar",
             manaCost: 6,
             unitType: "Beast",
-            description: "A dense, thorn-backed boar that tears through enemy lines and leaves bleeding wounds behind its charge.",
-            attack: 10, intelligence: 2, defense: 7, resistance: 4, accuracy: 7, evasion: 5, speed: 6,
-            minDamage: 5, maxDamage: 15, hp: 20,
+            description: "A quick, thorn-backed boar, fragile and barely able to hurt on its own - but it drags a trail of brambles behind every step, slowing, cutting, and bleeding anything that wanders through.",
+            attack: 3, intelligence: 2, defense: 3, resistance: 3, accuracy: 7, evasion: 5, speed: 10,
+            minDamage: 2, maxDamage: 8, hp: 10,
             artAssetPath: "imgs/Cards/Summons/GenericSummon_CardArt");
 
         public static readonly SummonCard SiltfinMawpike = new SummonCard(

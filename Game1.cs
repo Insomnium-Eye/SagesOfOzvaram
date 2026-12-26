@@ -437,6 +437,9 @@ namespace SagesOfOzvaram
         /// <summary>Every currently-burning grass tile (Weak Burning's own wildfire-spread mechanic, on request) - see Objects.FlameTile/Game1.TickFireAndFlames for why this is its own list rather than living in _units, same reasoning Trap already established.</summary>
         private List<FlameTile> _flameTiles = new List<FlameTile>();
 
+        /// <summary>Every active bramble patch left by a BaseUnit.LeavesBrambleTrail unit (on request, the Brambleboar) - see Objects.Bramble/Game1.OnUnitEnteredTile/TickBrambles for why this is its own list rather than living in _units, same reasoning Trap/FlameTile already established.</summary>
+        private List<Bramble> _brambles = new List<Bramble>();
+
         /// <summary>Every grass object currently on the map (see Objects.GrassPatch's own doc comment - "fully migrate grass to a MapObject instance") - seeded once per "grass" tile whenever Arena/Test Mode's map is (re)built, see SeedMapObjects. Scoped to Arena/Test Mode only; Open World keeps using Maps.Tile.HasGrassObject for its own purely decorative tufts (see GrassPatch's doc comment for why).</summary>
         private List<GrassPatch> _grassPatches = new List<GrassPatch>();
 
@@ -455,6 +458,9 @@ namespace SagesOfOzvaram
         /// <summary>Which TurnSystem.CurrentTurn TickWeather last rolled for - same once-per-ROUND guard as _lastFireTickTurn, since UnitTurnStarted fires once per unit.</summary>
         private int _lastWeatherTickTurn = -1;
 
+        /// <summary>Which TurnSystem.CurrentTurn TickBrambles last actually ran its once-per-round tick for - same once-per-ROUND guard as _lastFireTickTurn.</summary>
+        private int _lastBrambleTickTurn = -1;
+
         private readonly Random _fireRandom = new Random();
 
         /// <summary>RNG for every non-fire MapObject roll (tree spawn density, hit/crit rolls for an attack resolved against a Tree) - kept separate from _fireRandom purely for readability, not because the two need independent seeding.</summary>
@@ -472,6 +478,12 @@ namespace SagesOfOzvaram
         private const int TreeBurnDurationTurns = 4;
         private const int TreeBurnDamagePerTick = 3;
         private const float FlameTileTreeAdjacentIgniteChance = 0.30f;
+
+        /// <summary>How many of its own round-ticks an Objects.Bramble patch survives before withering away on its own, on request ("only lasting up to 3 turns") - see TickBrambles. Refreshed back up to this every time its trail-leaver re-enters the same tile.</summary>
+        private const int BrambleDurationTurns = 3;
+        private const int BrambleDamage = 2;
+        private const float BrambleSpeedReductionPercent = 0.30f;
+        private const int BrambleSpeedReductionTurns = 2;
 
         /// <summary>Cached placeholder sprite for every Trap (loaded once in LoadContent) - reuses the same generic Pawn placeholder several summons without unique art already use, just drawn smaller and tinted (see Draw's trap-rendering pass) rather than loaded per-instance.</summary>
         private Texture2D _trapSpriteTexture;
@@ -874,16 +886,20 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnStarted += LogUnitTurnDivider;
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
+            _turnSystem.UnitTurnStarted += ApplyAllyAuras;
             _turnSystem.UnitTurnStarted += TickWeather;
             _turnSystem.UnitTurnEnded += RainEndOfTurnSweep;
             _turnSystem.UnitTurnStarted += TickFireAndFlames;
+            _turnSystem.UnitTurnStarted += TickBrambles;
             _turnSystem.TimedEffectDamageDealt += ShowTimedEffectDamage;
             _turnSystem.StatusEffectEscalated += ShowStatusEffectEscalated;
             _turnSystem.UnitTurnStarted += ResetCombatMessageCount;
             LogUnitTurnDivider(_turnSystem.CurrentUnit); // the constructor already starts the first unit's turn before this subscription could catch it
             LogUnitAggro(_turnSystem.CurrentUnit);
             ApplyManaAuras(_turnSystem.CurrentUnit);
+            ApplyAllyAuras(_turnSystem.CurrentUnit);
             _lastFireTickTurn = -1;
+            _lastBrambleTickTurn = -1;
             _weather = WeatherSystem.ForBiome(_map.BiomeType);
             // Debug map always starts with clear skies: Turn 1's weather roll is skipped (marked as
             // already done), so the first random roll happens at the start of Turn 2. Use the
@@ -918,6 +934,7 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            _brambles.Clear();
             ClearChannelsAndProjectiles();
             SeedMapObjects();
             _droppedItems.Clear();
@@ -994,16 +1011,20 @@ namespace SagesOfOzvaram
             _turnSystem.UnitTurnStarted += LogUnitAggro;
             _turnSystem.UnitTurnStarted += CheckWildAnimalSpawn;
             _turnSystem.UnitTurnStarted += ApplyManaAuras;
+            _turnSystem.UnitTurnStarted += ApplyAllyAuras;
             _turnSystem.UnitTurnStarted += TickWeather;
             _turnSystem.UnitTurnEnded += RainEndOfTurnSweep;
             _turnSystem.UnitTurnStarted += TickFireAndFlames;
+            _turnSystem.UnitTurnStarted += TickBrambles;
             _turnSystem.TimedEffectDamageDealt += ShowTimedEffectDamage;
             _turnSystem.StatusEffectEscalated += ShowStatusEffectEscalated;
             _turnSystem.UnitTurnStarted += ResetCombatMessageCount;
             LogUnitTurnDivider(_turnSystem.CurrentUnit); // the constructor already starts the first unit's turn before this subscription could catch it
             LogUnitAggro(_turnSystem.CurrentUnit);
             ApplyManaAuras(_turnSystem.CurrentUnit);
+            ApplyAllyAuras(_turnSystem.CurrentUnit);
             _lastFireTickTurn = -1;
+            _lastBrambleTickTurn = -1;
             _weather = WeatherSystem.ForBiome(_map.BiomeType);
             _lastWeatherTickTurn = -1;
             TickWeather(_turnSystem.CurrentUnit); // weather rolls on Turn 1 too - the constructor already started it before the subscription above could catch it
@@ -1039,6 +1060,7 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            _brambles.Clear();
             ClearChannelsAndProjectiles();
             SeedMapObjects();
             _droppedItems.Clear();
@@ -1121,6 +1143,7 @@ namespace SagesOfOzvaram
             _abilityPortalPlacementModeActive = false;
             _placedTraps.Clear();
             _flameTiles.Clear();
+            _brambles.Clear();
             ClearChannelsAndProjectiles();
             // Open World has no combat/fire/Consume Grass at all (see Objects.GrassPatch's own
             // doc comment) - no SeedMapObjects call here, just drop whatever Arena/Test Mode left
@@ -2384,10 +2407,12 @@ namespace SagesOfOzvaram
                 _turnSystem.UnitTurnStarted += LogUnitTurnDivider;
                 _turnSystem.UnitTurnStarted += LogUnitAggro;
                 _turnSystem.UnitTurnStarted += ApplyManaAuras;
+                _turnSystem.UnitTurnStarted += ApplyAllyAuras;
                 _turnSystem.UnitTurnStarted += ResetCombatMessageCount;
                 LogUnitTurnDivider(_turnSystem.CurrentUnit); // the constructor already starts the first (only) unit's turn before this subscription could catch it
                 LogUnitAggro(_turnSystem.CurrentUnit);
                 ApplyManaAuras(_turnSystem.CurrentUnit);
+                ApplyAllyAuras(_turnSystem.CurrentUnit);
                 ResetCombatMessageCount(_turnSystem.CurrentUnit);
                 _renderer.CameraPosition = chosen.Position;
                 Vector2 initialViewport = new Vector2(GraphicsDevice.Viewport.Width, GraphicsDevice.Viewport.Height);
@@ -2544,6 +2569,18 @@ namespace SagesOfOzvaram
                 if (outcome.DisarmedWeapon == null)
                     continue;
                 _droppedItems.Add(new DroppedItem(outcome.DisarmedWeapon, outcome.Target.Position));
+            }
+        }
+
+        /// <summary>Move.TileIgniteChance's rolled outcomes (AttackOutcome.IgnitesTargetTile), turned into a real TryIgniteTile call on each affected target's own tile - e.g. Lanternmoth Cinderwing's new fire attack, "a chance to burn the unit and/or the tile."</summary>
+        private void ApplyFireIgnitions(List<AttackOutcome> outcomes)
+        {
+            foreach (var outcome in outcomes)
+            {
+                if (!outcome.IgnitesTargetTile || outcome.Target == null)
+                    continue;
+                var hex = _hexGrid.WorldToHex(outcome.Target.Position);
+                TryIgniteTile(hex.col, hex.row, directFire: true);
             }
         }
 
@@ -4088,6 +4125,8 @@ namespace SagesOfOzvaram
             ApplyGrantedCards(aiUnit, outcomes);
             ShowCounterAttacks(outcomes);
             ApplyDisarms(outcomes);
+            ApplyFireIgnitions(outcomes);
+            ApplyBrambleDestruction(outcomes);
             return true;
         }
 
@@ -4495,6 +4534,55 @@ namespace SagesOfOzvaram
             _turnMenuActive = true;
         }
 
+        /// <summary>
+        /// The Mireback Slogger's Bulwark ability (Move.IsBulwark), on request: "turns it into a
+        /// wall, granting it 99% damage reduction from all sources, but making it immobile,
+        /// until the start of its next turn. Has a 2 turn cooldown." No targeting - always self.
+        /// Refuses outright (no AP/MP spent) while BulwarkCooldownRemaining &gt; 0. The buff itself
+        /// is built directly here rather than through SpellCaster.CastSelfUtility (that path is
+        /// only ever reached from the Attack Menu/Cards, not an Ability) - DamageTakenReductionPercent
+        /// = 0.99f is the same generic "strongest active reduction, capped at 100%" field
+        /// Guarded/Shield Wall's "Shielded" copy already use, PreventsMovement = true is the same
+        /// field Snared/Root already use, and TurnsRemaining = 1 is the same "until this unit's
+        /// own next turn" countdown Counter Stance/Shield Wall already rely on.
+        /// </summary>
+        private void ExecuteBulwark(Move ability)
+        {
+            if (_playerUnit.BulwarkCooldownRemaining > 0)
+            {
+                ShowCombatMessage($"{ability.Name} is on cooldown for {_playerUnit.BulwarkCooldownRemaining} more turn(s).");
+                return;
+            }
+
+            int apCost = _playerUnit.GetEffectiveAPCost(ability, null);
+            if (apCost > _playerUnit.CurrentAP || ability.MPCost > _playerUnit.CurrentMP)
+            {
+                ShowCombatMessage($"Not enough AP/MP for {ability.Name}.");
+                return;
+            }
+
+            _playerUnit.SpendAP(apCost);
+            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - ability.MPCost);
+
+            _playerUnit.ApplyStatusEffect(new StatusEffect
+            {
+                Name = "Bulwark",
+                Type = StatusEffectType.Buff,
+                TurnsRemaining = 1,
+                DamageTakenReductionPercent = 0.99f,
+                PreventsMovement = true,
+                Source = _playerUnit,
+            });
+            _playerUnit.StartBulwarkCooldown(2);
+
+            ShowCombatMessage($"{_playerUnit.Name} braces into a Bulwark - 99% less damage, but immobile, until their next turn.");
+            GameLogger.Log($"{_playerUnit.Name} uses Bulwark (99% damage reduction, immobile, 2-turn cooldown).");
+
+            _abilitiesMenuActive = false;
+            _turnMenuIndex = 0;
+            _turnMenuActive = true;
+        }
+
         /// <summary>Opens the Abilities submenu (see Combat.AbilityCatalog/TurnMenuBuilder's own "Abilities" entry) - every ability the player's unit currently has, same list+"Back" shape as OpenAttackMenu.</summary>
         private void OpenAbilitiesMenu()
         {
@@ -4514,6 +4602,8 @@ namespace SagesOfOzvaram
             string cost = $"{apCost} AP";
             if (ability.MPCost > 0)
                 cost += $", {ability.MPCost} MP";
+            if (ability.IsBulwark && _playerUnit.BulwarkCooldownRemaining > 0)
+                cost += $", {_playerUnit.BulwarkCooldownRemaining} turn cooldown left";
             return $"{ability.Name} ({cost})";
         }
 
@@ -4572,6 +4662,12 @@ namespace SagesOfOzvaram
             if (ability.IsTargetedHeal)
             {
                 CastTargetedHeal(ability);
+                return;
+            }
+
+            if (ability.IsBulwark)
+            {
+                ExecuteBulwark(ability);
                 return;
             }
 
@@ -4940,6 +5036,59 @@ namespace SagesOfOzvaram
                     target.CurrentMP = Math.Min(target.MaxMP, target.CurrentMP + source.ManaAuraAmount);
                     if (target.CurrentMP != before)
                         _console.Log($"{source.Name}'s aura restores {target.CurrentMP - before} MP to {target.Name}.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Ally-aura tick, subscribed to TurnSystem.UnitTurnStarted right alongside ApplyManaAuras
+        /// - same cadence (fires once at the start of EVERY unit's turn, including an AI unit's),
+        /// but team-filtered, unlike ManaAuraRange's deliberately universal reach: on request,
+        /// the Lanternmoth Cinderwing's own card text ("small bursts of mana and calm to nearby
+        /// ALLIES"). For every living unit with an ally aura (BaseUnit.AllyAuraRange &gt; 0)
+        /// OTHER than the one whose turn just started, every living ally (GetTeamRoot match,
+        /// the source itself included at distance 0) within AllyAuraRange gets MP
+        /// (AllyAuraManaAmount, clamped at MaxMP) and HP (AllyAuraHealAmount, via Combat.Healing -
+        /// a small amount of healing, on request) restored, plus every hostile currently holding
+        /// aggro toward them has that aggro lowered by AllyAuraAggroReduction ("calm" - a passive,
+        /// AoE version of Clear Mind's own single-target AggroReduction, recommended and confirmed
+        /// with the user over the alternative readings of "calm"). Deliberately does NOT broadcast
+        /// healing aggro (BroadcastAggroToHostiles) - same scope cut as Deep Sleep's own recurring
+        /// per-turn heal tick, since crediting a continuous passive pulse every single turn would
+        /// be a very different (and punishing) thing from crediting a one-time cast.
+        /// </summary>
+        private void ApplyAllyAuras(BaseUnit unitWhoseTurnStarted)
+        {
+            foreach (var source in _units.Where(u => u.IsAlive && u.AllyAuraRange > 0 && u != unitWhoseTurnStarted))
+            {
+                var sourceHex = _hexGrid.WorldToHex(source.Position);
+                var sourceTeam = GetTeamRoot(source);
+                foreach (var target in _units.Where(u => u.IsAlive && GetTeamRoot(u) == sourceTeam))
+                {
+                    var targetHex = _hexGrid.WorldToHex(target.Position);
+                    if (_hexGrid.GetDistance(sourceHex.col, sourceHex.row, targetHex.col, targetHex.row) > source.AllyAuraRange)
+                        continue;
+
+                    if (source.AllyAuraManaAmount > 0)
+                    {
+                        int before = target.CurrentMP;
+                        target.CurrentMP = Math.Min(target.MaxMP, target.CurrentMP + source.AllyAuraManaAmount);
+                        if (target.CurrentMP != before)
+                            _console.Log($"{source.Name}'s aura restores {target.CurrentMP - before} MP to {target.Name}.");
+                    }
+
+                    if (source.AllyAuraHealAmount > 0)
+                    {
+                        var result = Healing.Apply(source, target, source.AllyAuraHealAmount, type: null, sourceName: $"{source.Name}'s aura");
+                        if (result.Healed > 0)
+                            _console.Log($"{source.Name}'s aura heals {target.Name} for {result.Healed} HP.");
+                    }
+
+                    if (source.AllyAuraAggroReduction > 0)
+                    {
+                        foreach (var hostile in _units.Where(u => u.IsAlive && GetTeamRoot(u) != sourceTeam && u.GetAggro(target) > 0))
+                            hostile.AddAggro(target, -source.AllyAuraAggroReduction);
+                    }
                 }
             }
         }
@@ -5542,6 +5691,97 @@ namespace SagesOfOzvaram
                     RemoveTree(tree);
                 }
             }
+        }
+
+        /// <summary>
+        /// Bramble-trail tick, on request ("only lasting up to 3 turns") - subscribed to
+        /// TurnSystem.UnitTurnStarted right alongside TickFireAndFlames, same once-per-ROUND
+        /// guard (_lastBrambleTickTurn) for the same reason: a patch's lifespan is about the
+        /// battlefield as a whole, not any one unit's own turn boundary. Counts down
+        /// TurnsRemaining on every active patch and removes whichever reach 0 - the ONLY way a
+        /// patch expires on its own; being destroyed early by taking damage (Game1.ApplyBrambleDestruction) is separate.
+        /// </summary>
+        private void TickBrambles(BaseUnit unitWhoseTurnStarted)
+        {
+            if (_turnSystem == null || _turnSystem.CurrentTurn == _lastBrambleTickTurn)
+                return;
+            _lastBrambleTickTurn = _turnSystem.CurrentTurn;
+
+            foreach (var bramble in _brambles)
+                bramble.TurnsRemaining--;
+            _brambles.RemoveAll(b => b.TurnsRemaining <= 0 || b.HP <= 0);
+        }
+
+        /// <summary>
+        /// Drops a fresh Objects.Bramble on `tile` (or refreshes an existing one's own duration
+        /// back up to BrambleDurationTurns, if `source` is re-walking its own earlier trail) -
+        /// called from Game1.OnUnitEnteredTile for every BaseUnit.LeavesBrambleTrail unit's own
+        /// step, on request ("leaves a trail of brambles... behind it, as it walks").
+        /// </summary>
+        private void SpawnOrRefreshBramble((int col, int row) tile, BaseUnit source)
+        {
+            var existing = _brambles.FirstOrDefault(b => b.Tile == tile);
+            if (existing != null)
+            {
+                existing.TurnsRemaining = BrambleDurationTurns;
+                existing.Source = source;
+                return;
+            }
+            _brambles.Add(new Bramble(tile, BrambleDurationTurns, source));
+        }
+
+        /// <summary>
+        /// The bramble hazard itself (on request: "reduce speed to anything passing through it,
+        /// inflicting damage, and bleeding") - applied the instant ANY unit (including the
+        /// trail-leaver re-entering its own earlier trail) steps onto a tile that already has an
+        /// active patch. Guaranteed, no accuracy/chance roll - this is passive terrain, not an
+        /// attack that can miss, same reasoning a Trap's own AppliedEffects apply unconditionally.
+        /// Never removes the patch itself (multi-use, unlike Trap) and never stops movement
+        /// (brambles are passable, on request) - see Game1.ApplyBrambleDestruction for the
+        /// patch's own, separate "easily destroyed" rule.
+        /// </summary>
+        private void ApplyBrambleEffect(Bramble bramble, BaseUnit unit)
+        {
+            if (!unit.IsAlive)
+                return;
+
+            unit.ApplySpeedReduction(BrambleSpeedReductionPercent, BrambleSpeedReductionTurns);
+            unit.TakeDamage(BrambleDamage, DamageType.Sharp);
+            SpawnDamageNumber(unit, BrambleDamage);
+
+            if (unit.IsAlive)
+            {
+                float newPercent = BleedEffect.GetPercent(StatusRank.Weak);
+                if (newPercent >= unit.BleedPercentPerTurn)
+                    unit.BleedSource = bramble.Source;
+                unit.BleedPercentPerTurn = Math.Max(unit.BleedPercentPerTurn, newPercent);
+            }
+
+            ShowCombatMessage($"{unit.Name} is slowed and cut by brambles!");
+            GameLogger.Log($"[bramble] {unit.Name} takes {BrambleDamage} damage, is slowed, and bleeds from brambles at ({bramble.Tile.col},{bramble.Tile.row})");
+
+            if (bramble.Source != null && bramble.Source.IsAlive && bramble.Source != unit)
+                unit.ApplyAfflictionPlacementAggro(bramble.Source);
+        }
+
+        /// <summary>
+        /// "Easily destroyed" (on request, confirmed with the user): any attack that actually
+        /// deals damage to a unit removes the single-HP bramble patch (if any) on that unit's own
+        /// tile - no dedicated targeting of a patch needed. Wired into the same 5
+        /// AttackResolver.Resolve call sites as ApplyFireIgnitions/ApplyDisarms.
+        /// </summary>
+        private void ApplyBrambleDestruction(List<AttackOutcome> outcomes)
+        {
+            foreach (var outcome in outcomes)
+            {
+                if (!outcome.Hit || outcome.Damage <= 0 || outcome.Target == null)
+                    continue;
+                var hex = _hexGrid.WorldToHex(outcome.Target.Position);
+                var bramble = _brambles.FirstOrDefault(b => b.Tile == hex);
+                if (bramble != null)
+                    bramble.HP = 0;
+            }
+            _brambles.RemoveAll(b => b.HP <= 0);
         }
 
         /// <summary>Applies (or refreshes, taking the longer duration - same rule every other duration-based affliction uses) a plain Weak Burning StatusEffect with no real "attacker" behind it, e.g. a FlameTile's own ignition or Weak Burning's unit-to-unit spread - `source` is credited for aggro same as a real attacker (null for a FlameTile, which has no single stable owner once a wildfire's spread several tiles deep).</summary>
@@ -8051,6 +8291,8 @@ namespace SagesOfOzvaram
             ApplyGrantedCards(_playerUnit, outcomes);
             ShowCounterAttacks(outcomes);
             ApplyDisarms(outcomes);
+            ApplyFireIgnitions(outcomes);
+            ApplyBrambleDestruction(outcomes);
 
             // A spell cast successfully - consume it from the hand, same as any card play.
             if (_pendingSpellCard != null)
@@ -8928,6 +9170,12 @@ namespace SagesOfOzvaram
                 ? _grassPatches.Select(g => g.Tile).ToHashSet()
                 : null;
 
+            // Brambles (Objects.Bramble, on request) - same "visible to everyone" reasoning as
+            // fire above, not a team secret the way a placed Trap is.
+            HashSet<(int col, int row)> brambleTiles = _brambles.Count > 0
+                ? _brambles.Select(b => b.Tile).ToHashSet()
+                : null;
+
             HashSet<(int col, int row)> treeTiles = _trees.Count > 0
                 ? _trees.Where(t => t.IsActive).Select(t => t.Tile).ToHashSet()
                 : null;
@@ -8964,6 +9212,11 @@ namespace SagesOfOzvaram
                     // grass tuft above.
                     if (treeTiles != null && treeTiles.Contains((col, row)))
                         DrawTreePlaceholder(worldPos);
+
+                    // A Bramble patch (Objects.Bramble, on request) - placeholder art, same
+                    // reasoning as the grass tuft above.
+                    if (brambleTiles != null && brambleTiles.Contains((col, row)))
+                        DrawBrambleTuft(worldPos, col, row);
                 }
             }
 
@@ -9842,7 +10095,8 @@ namespace SagesOfOzvaram
                 {
                     var ability = _abilitiesMenuAbilities[i];
                     affordable = _playerUnit.CurrentAP >= _playerUnit.GetEffectiveAPCost(ability, null)
-                        && _playerUnit.CurrentMP >= ability.MPCost;
+                        && _playerUnit.CurrentMP >= ability.MPCost
+                        && !(ability.IsBulwark && _playerUnit.BulwarkCooldownRemaining > 0);
                 }
                 Color textColor = !affordable ? Color.Red : (selected ? Color.Black : Color.White);
 
@@ -10404,6 +10658,33 @@ namespace SagesOfOzvaram
                 Vector2 basePoint = center + new Vector2(dx * size, dy * size);
                 Vector2 tip = basePoint + new Vector2((float)Math.Sin(angle) * size * 0.3f, -(float)Math.Cos(angle) * size * 0.3f);
                 DrawLineSimple(basePoint, tip, bladeColor, 2.5f);
+            }
+        }
+
+        /// <summary>
+        /// Placeholder thorn-patch sprite for an Objects.Bramble tile (on request) - same "no
+        /// real art yet" procedural treatment DrawGrassTuft already gets, just darker and
+        /// jagged rather than soft blades, so a bramble patch reads as distinct from ordinary
+        /// grass at a glance.
+        /// </summary>
+        private void DrawBrambleTuft(Vector2 center, int col, int row)
+        {
+            int variant = Math.Abs(col * 13 + row * 29) % 3;
+            float size = _hexGrid.TileSize;
+            Color thornColor = new Color(80, 45, 30);
+
+            (float dx, float dy, float angle)[] thorns = variant switch
+            {
+                0 => new[] { (-0.18f, 0.12f, -0.4f), (0.02f, 0.18f, 0.05f), (0.18f, 0.08f, 0.45f) },
+                1 => new[] { (-0.12f, 0.18f, -0.3f), (0.08f, 0.06f, 0.15f), (0.2f, 0.16f, 0.5f) },
+                _ => new[] { (-0.2f, 0.2f, -0.5f), (-0.04f, 0.08f, -0.1f), (0.14f, 0.12f, 0.35f) },
+            };
+
+            foreach (var (dx, dy, angle) in thorns)
+            {
+                Vector2 basePoint = center + new Vector2(dx * size, dy * size);
+                Vector2 tip = basePoint + new Vector2((float)Math.Sin(angle) * size * 0.25f, -(float)Math.Cos(angle) * size * 0.25f);
+                DrawLineSimple(basePoint, tip, thornColor, 3f);
             }
         }
 

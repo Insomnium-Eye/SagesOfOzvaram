@@ -89,6 +89,9 @@ namespace SagesOfOzvaram.Combat
             "Aetherfluff Beetle",
             "Dusk Roachlin Priest",
             "Bearat",
+            "Mireback Slogger",
+            "Lanternmoth Cinderwing",
+            "Brambleboar",
         };
     }
 }

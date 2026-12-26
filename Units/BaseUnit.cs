@@ -661,6 +661,34 @@ namespace SagesOfOzvaram.Units
         public int ManaAuraAmount { get; set; } = 0;
 
         /// <summary>
+        /// Radius (in tiles) of this unit's own passive ALLY aura - 0 (the default) means it has
+        /// none. Same cadence as ManaAuraRange (Game1.ApplyAllyAuras, subscribed to
+        /// TurnSystem.UnitTurnStarted, fires at the start of every OTHER living unit's turn), but
+        /// team-filtered - only reaches units on THIS unit's own team (GetTeamRoot), unlike
+        /// ManaAuraRange's deliberately universal reach - matching the Lanternmoth Cinderwing's
+        /// own card text ("nearby allies," on request), the first creature to have one. Within
+        /// range, each living ally gets AllyAuraManaAmount MP, AllyAuraHealAmount HP (both
+        /// clamped at their own max, 0 = that half does nothing), and every hostile currently
+        /// holding aggro toward them has that aggro lowered by AllyAuraAggroReduction (the "calm"
+        /// half - a passive, AoE version of Clear Mind's own single-target AggroReduction).
+        /// </summary>
+        public int AllyAuraRange { get; set; } = 0;
+
+        public int AllyAuraManaAmount { get; set; } = 0;
+        public int AllyAuraHealAmount { get; set; } = 0;
+        public int AllyAuraAggroReduction { get; set; } = 0;
+
+        /// <summary>
+        /// True = this unit drops an Objects.Bramble on every tile it walks onto (on request, the
+        /// Brambleboar: "leaves a trail of brambles... behind it, as it walks") - a generic flag
+        /// rather than a hardcoded type check, so any future trail-leaving creature just needs to
+        /// set this. Checked in Game1.OnUnitEnteredTile; the actual spawn/refresh and the
+        /// hazard's own effects on whoever enters an existing patch live in Game1 (map/object
+        /// state BaseUnit has no access to).
+        /// </summary>
+        public bool LeavesBrambleTrail { get; set; } = false;
+
+        /// <summary>
         /// How far (in tiles) this unit can see, for the Fog of War system - a team's revealed
         /// area each frame is the union of every one of its living units' own ViewRange (see
         /// Game1.GetVisibleTilesForTeam), so a scouting summon genuinely extends what its owner
@@ -832,6 +860,19 @@ namespace SagesOfOzvaram.Units
         public bool CanBreakStun => Class != HeroClass.None;
 
         public void TickStunBreakCooldown() => StunBreakCooldownRemaining = Math.Max(0, StunBreakCooldownRemaining - 1);
+
+        /// <summary>
+        /// How many of this unit's own turns remain before the Mireback Slogger's Bulwark
+        /// ability (see Combat.AbilityCatalog.Bulwark) is off cooldown again - same
+        /// one-cooldown-field-per-mechanic shape as StunBreakCooldownRemaining above, since this
+        /// is currently the only Ability that needs one. Ticks down once per turn regardless of
+        /// whether Bulwark is currently active - see TurnSystem.OnUnitTurnStart.
+        /// </summary>
+        public int BulwarkCooldownRemaining { get; private set; }
+
+        public void TickBulwarkCooldown() => BulwarkCooldownRemaining = Math.Max(0, BulwarkCooldownRemaining - 1);
+
+        public void StartBulwarkCooldown(int turns) => BulwarkCooldownRemaining = turns;
 
         /// <summary>True while Knocked Down (prone): cannot move, and this unit's own accuracy is cut by 75% on any move it attempts (see Move.GetHitChance). Cleared by spending KnockdownStandUpAPCost AP - see TryStandUp.</summary>
         public bool IsKnockedDown { get; private set; }

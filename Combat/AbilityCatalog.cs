@@ -67,6 +67,25 @@ namespace SagesOfOzvaram.Combat
             { HealType = DamageType.Dark, HealIntelligenceDivisor = 2.5f, HealsDoubleForType = "Roachlin" };
 
         /// <summary>
+        /// The Mireback Slogger's unique defensive ability, on request: "turns it into a wall,
+        /// granting it 99% damage reduction from all sources, but making it immobile, until the
+        /// start of its next turn. Has a 2 turn cooldown." No targeting needed (always self) -
+        /// handled by Game1.ExecuteBulwark, which builds the "Bulwark" StatusEffect directly
+        /// (StatusEffect.DamageTakenReductionPercent = 0.99f for the damage reduction - the same
+        /// generic "strongest active reduction, capped at 100%" field Guarded/Shield Wall's own
+        /// "Shielded" copy already use - and PreventsMovement = true for the immobility, the same
+        /// field Snared/Root already use) rather than routing through Move's own buff fields, since
+        /// an Ability has no generic self-buff path (Combat.SpellCaster.CastSelfUtility) to reuse -
+        /// that's only ever reached from the Attack Menu/Cards. The 2-turn cooldown is new -
+        /// BaseUnit.BulwarkCooldownRemaining, the first cooldown field for anything besides Break
+        /// Stun, ticked the same way (TurnSystem.OnUnitTurnStart) and checked by Game1.ExecuteBulwark
+        /// before letting the ability fire again.
+        /// </summary>
+        public static readonly Move Bulwark = new Move(
+            "Bulwark", "Locks into an immovable stance, shrugging off nearly everything thrown at it until its next turn.",
+            apCost: 1, mpCost: 0, range: 0, baseAccuracy: 1f, baseDamage: 0, isBulwark: true);
+
+        /// <summary>
         /// Every ability `unit` currently has access to RIGHT NOW - by Rank (Elite/Hero get
         /// Summon Portal) and, for Consume Grass specifically, by Race AND whether `standingOnGrass`
         /// is true this instant (computed by the caller - Game1.OpenAbilitiesMenu/
@@ -90,6 +109,9 @@ namespace SagesOfOzvaram.Combat
 
             if (unit.Race == Race.DuskRoachlinPriest)
                 abilities.Add((ChitinWard, AbilitySource.Race));
+
+            if (unit.Race == Race.MirebackSlogger)
+                abilities.Add((Bulwark, AbilitySource.Race));
 
             return abilities;
         }

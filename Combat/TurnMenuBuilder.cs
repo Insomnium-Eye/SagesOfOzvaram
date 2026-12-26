@@ -85,7 +85,8 @@ namespace SagesOfOzvaram.Combat
             // is passed through to GetAbilitiesFor since Consume Grass (the Aetherfluff Beetle's
             // own ability) is only ever actually grantable while true - see AbilityCatalog.ConsumeGrass.
             bool hasAffordableAbility = AbilityCatalog.GetAbilitiesFor(unit, isStandingOnGrass)
-                .Any(ability => unit.GetEffectiveAPCost(ability, null) <= unit.CurrentAP && ability.MPCost <= unit.CurrentMP);
+                .Any(ability => unit.GetEffectiveAPCost(ability, null) <= unit.CurrentAP && ability.MPCost <= unit.CurrentMP
+                    && !(ability.IsBulwark && unit.BulwarkCooldownRemaining > 0));
             // Aggro lock (Game1.AggroLock.cs/ENRAGED): a fixated unit may only attack its target,
             // move toward it, or buff/heal ITSELF - no Abilities or Pick Up (neither is a
             // self-buff/heal, so both stay cut on request), no Guard (plain End only, and - on a

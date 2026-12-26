@@ -103,7 +103,7 @@ namespace SagesOfOzvaram.Combat
         /// Runs whenever a unit's turn starts (a normal advance or the first unit of a fresh
         /// Turn): ticks bleed, ticks every active StatusEffect (per-turn heals like Deep Sleep,
         /// stack growth like Meditate, and duration countdowns - see BaseUnit.TickStatusEffects),
-        /// ticks the Break Stun cooldown, ticks Speed reduction, refills AP (plus any
+        /// ticks the Break Stun cooldown, ticks the Bulwark cooldown, ticks Speed reduction, refills AP (plus any
         /// BonusAPNextTurn queued by Second Wind), and clears any Guard stance from their last
         /// turn. A Fainted unit skips its turn outright instead - no AP, no choices, forced every
         /// time until HP recovers (see BaseUnit.IsFainted). A unit with a restricting StatusEffect
@@ -122,6 +122,7 @@ namespace SagesOfOzvaram.Combat
             CurrentUnit.ApplyBleedTick();
             CurrentUnit.TickStatusEffects();
             CurrentUnit.TickStunBreakCooldown();
+            CurrentUnit.TickBulwarkCooldown();
             CurrentUnit.TickSpeedReduction();
             DispatchTimedEffects(StatusEffectTiming.StartOfTurn, CurrentUnit);
 

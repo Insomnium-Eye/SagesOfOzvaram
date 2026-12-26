@@ -81,6 +81,18 @@ namespace SagesOfOzvaram
                 return true;
             }
 
+            // Brambles (Objects.Bramble, on request): checked BEFORE a trail-leaver potentially
+            // lays a FRESH one on this same tile below, so walking onto virgin ground never
+            // damages the mover with a patch that didn't exist a moment ago - only an
+            // already-existing patch (its own earlier trail, or anyone else's) actually triggers.
+            // Passable - never returns true, unlike the trap above.
+            var bramble = _brambles.FirstOrDefault(b => b.Tile == tile);
+            if (bramble != null)
+                ApplyBrambleEffect(bramble, unit);
+
+            if (unit.LeavesBrambleTrail && unit.IsAlive)
+                SpawnOrRefreshBramble(tile, unit);
+
             return !unit.IsAlive;
         }
 

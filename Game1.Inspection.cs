@@ -71,6 +71,8 @@ namespace SagesOfOzvaram
                 effects.Add(Bullet().Add("Pillar of light", RichColors.Good, new Tooltip("Pillar of light").Line(beamText)));
             if (_flameTiles.Any(f => f.Tile == hex))
                 effects.Add(Bullet().Add("On fire", RichColors.Bad, FlamesTooltip(_flameTiles.First(f => f.Tile == hex))));
+            if (_brambles.Any(b => b.Tile == hex))
+                effects.Add(Bullet().Add("Brambles underfoot", RichColors.Bad, BrambleTooltip(_brambles.First(b => b.Tile == hex))));
             if (tile != null)
                 foreach (var kv in tile.StatModifiers)
                     effects.Add(Bullet().Add($"{kv.Key} {(kv.Value >= 0 ? "+" : "")}{kv.Value}", RichColors.Clickable,
@@ -99,6 +101,9 @@ namespace SagesOfOzvaram
             foreach (var flame in _flameTiles.Where(f => f.Tile == hex))
                 objects.Add(Bullet().Add("Flames", RichColors.Bad, FlamesTooltip(flame))
                     .Add($" ({flame.TurnsRemaining} turn{(flame.TurnsRemaining == 1 ? "" : "s")} left)"));
+            foreach (var bramble in _brambles.Where(b => b.Tile == hex))
+                objects.Add(Bullet().Add("Brambles", RichColors.Bad, BrambleTooltip(bramble))
+                    .Add($" ({bramble.TurnsRemaining} turn{(bramble.TurnsRemaining == 1 ? "" : "s")} left)"));
             foreach (var grass in _grassPatches.Where(g => g.Tile == hex))
             {
                 var line = Bullet().Add("Grass", RichColors.Clickable, GrassTooltip());
@@ -234,6 +239,18 @@ namespace SagesOfOzvaram
             .Modifier($"Adjacent units have a {FlameTileAdjacentIgniteChance * 100f:0}% chance to start Burning", false)
             .Modifier("Spreads to nearby grass and trees", false)
             .Line($"Burns out in {flame.TurnsRemaining} turn{(flame.TurnsRemaining == 1 ? "" : "s")}, leaving bare dirt. Rain or water puts it out at once and saves the grass.", RichColors.Muted);
+
+        private Tooltip BrambleTooltip(Bramble bramble) => new Tooltip("Brambles", RichColors.Bad)
+            .Line("A patch of thorns. Passable - but any unit that walks through it, every time:")
+            .Modifier($"Takes {BrambleDamage} Sharp damage", false)
+            .Modifier($"Slowed {BrambleSpeedReductionPercent * 100f:0}% for {BrambleSpeedReductionTurns} turns", false)
+            .Modifier("Starts Bleeding", false)
+            .Line($"Easily destroyed - any attack that lands on a unit standing here clears it instantly. Otherwise withers away in {bramble.TurnsRemaining} turn{(bramble.TurnsRemaining == 1 ? "" : "s")}.", RichColors.Muted);
+
+        private Tooltip BrambleTrailTooltip() => new Tooltip("Bramble Trail", RichColors.Bad)
+            .Line("Always active - no AP/MP cost, nothing to activate.")
+            .Modifier("Leaves a patch of Brambles on every tile this unit walks onto", false)
+            .Line("See Brambles for what the patch itself does to anyone who walks through it.", RichColors.Muted);
 
         /// <summary>Wet on a map object (Objects.MapObject.WetTurnsRemaining) - Trees and GrassPatches. Mirrors the rules in Tree.TakeDamage and TryIgniteTile/TryIgniteTree.</summary>
         private Tooltip ObjectWetTooltip(Objects.MapObject obj, bool isTree)
@@ -421,6 +438,11 @@ namespace SagesOfOzvaram
                     line.Add($"{unit.Rank} rank", RichColors.Clickable, RankTooltip(unit.Rank));
                 lines.Add(line);
             }
+            if (unit.LeavesBrambleTrail)
+                lines.Add(Bullet().Add("Bramble Trail", RichColors.Clickable, BrambleTrailTooltip())
+                    .Add("  (Passive)", RichColors.Muted)
+                    .Add("   from ", RichColors.Muted)
+                    .Add(unit.Race.DisplayName(), RichColors.Clickable, RaceTooltip(unit.Race)));
 
             // Decks: which spell cards this unit can cast
             lines.Add(new RichLine());
