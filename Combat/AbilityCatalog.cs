@@ -47,6 +47,26 @@ namespace SagesOfOzvaram.Combat
             apCost: 1, mpCost: 0, range: 0, baseAccuracy: 1f, baseDamage: 0, isConsume: true);
 
         /// <summary>
+        /// The Dusk Roachlin Priest's unique heal ability, on request ("give it a unique heal
+        /// ABILITY, which allows it to target an ally, and heal it. Roachlin type units get
+        /// healed for TWICE the ammount. Scaless off INT, and costs MP"). Shaped exactly like
+        /// Tez's Mercy/Mercy Reach (Move.IsTargetedHeal: Heals, TargetsAllies, Range &gt; 0, no
+        /// BaseDamage) so it runs through that same proven Game1.CastTargetedHeal/
+        /// ExecuteTargetedHeal ally-targeting path with zero new targeting code - just reached
+        /// from the Abilities menu instead of a SpellCard, since the Priest (HeroClass.None) has
+        /// no deck/hand of its own. HealsDoubleForType "Roachlin" is the new double-healing rule
+        /// (see Combat.Healing.GetAmount) - matches both this unit's own Type (ExtraTypes.Add
+        /// "Roachlin") and the plain Dusk Roachlin's (Race.Roachlin.DisplayName() == "Roachlin").
+        /// Typed Dark (not Light, like every other heal) to match Shadow Weave's own school -
+        /// the Priest mends wounds with the same shadow magic it attacks with.
+        /// </summary>
+        public static readonly Move ChitinWard = new Move(
+            "Chitin Ward", "Knits an ally's wounds shut with living shadow - roachlin kin mend twice as deep.",
+            apCost: 1, mpCost: 5, range: 4, baseAccuracy: 1f, baseDamage: 0,
+            healFlat: 4, targetsAllies: true)
+            { HealType = DamageType.Dark, HealIntelligenceDivisor = 2.5f, HealsDoubleForType = "Roachlin" };
+
+        /// <summary>
         /// Every ability `unit` currently has access to RIGHT NOW - by Rank (Elite/Hero get
         /// Summon Portal) and, for Consume Grass specifically, by Race AND whether `standingOnGrass`
         /// is true this instant (computed by the caller - Game1.OpenAbilitiesMenu/
@@ -67,6 +87,9 @@ namespace SagesOfOzvaram.Combat
 
             if (unit.Race == Race.AetherfluffBeetle && standingOnGrass)
                 abilities.Add((ConsumeGrass, AbilitySource.Race));
+
+            if (unit.Race == Race.DuskRoachlinPriest)
+                abilities.Add((ChitinWard, AbilitySource.Race));
 
             return abilities;
         }

@@ -86,6 +86,9 @@ namespace SagesOfOzvaram.Combat
             "Counter Stance",
             "Disarm",
             "Iron Will",
+            "Aetherfluff Beetle",
+            "Dusk Roachlin Priest",
+            "Bearat",
         };
     }
 }

@@ -32,7 +32,7 @@ namespace SagesOfOzvaram.Combat
             "Dusk Roachlin Priest",
             manaCost: 15,
             unitType: "Roachlin",
-            description: "A quiet spiritual leader of the roachlin, with low attack, defense, and speed but strong intellect and resistance. At the start of its turn it heals a random friendly target; roachlin targets are healed for double the amount. It also casts Shadow Weave, dealing dark damage to a target.",
+            description: "A quiet spiritual leader of the roachlin: strikes with a cone of shadow and can mend an ally's wounds, healing roachlin kin double.",
             attack: 4, intelligence: 11, defense: 5, resistance: 10, accuracy: 7, evasion: 6, speed: 5,
             minDamage: 3, maxDamage: 9, hp: 18,
             artAssetPath: "imgs/Cards/Summons/GenericSummon_CardArt");
@@ -41,9 +41,9 @@ namespace SagesOfOzvaram.Combat
             "Bearat",
             manaCost: 8,
             unitType: "Beast",
-            description: "A burly, rodent-like beast with heavy frame, thick hide, and relentless pressure in close combat.",
-            attack: 11, intelligence: 2, defense: 9, resistance: 4, accuracy: 7, evasion: 5, speed: 6,
-            minDamage: 6, maxDamage: 16, hp: 24,
+            description: "A burly, rodent-like beast with heavy frame, thick hide, and relentless pressure in close combat. Maul hits hard and has a chance to stun or bleed its target.",
+            attack: 18, intelligence: 2, defense: 9, resistance: 4, accuracy: 7, evasion: 5, speed: 6,
+            minDamage: 13, maxDamage: 23, hp: 24,
             artAssetPath: "imgs/Cards/Summons/GenericSummon_CardArt");
 
         public static readonly SummonCard MirebackSlogger = new SummonCard(

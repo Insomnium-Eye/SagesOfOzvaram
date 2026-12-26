@@ -681,6 +681,7 @@ namespace SagesOfOzvaram
             DamageType.Electric => new Color(255, 235, 90),
             DamageType.Poison => new Color(150, 220, 90),
             DamageType.Light => new Color(255, 245, 190),
+            DamageType.Dark => new Color(120, 80, 150),
             DamageType.Magical => new Color(200, 150, 255),
             _ => new Color(220, 220, 220),
         };
@@ -691,6 +692,7 @@ namespace SagesOfOzvaram
             DamageType.Blunt => "Bludgeoning blows from maces, staves, shields and fists.",
             DamageType.Magical => "Raw arcane energy.",
             DamageType.Light => "Holy, radiant power.",
+            DamageType.Dark => "Shadow magic, Light's opposite.",
             DamageType.Electric => "Lightning and shock. Deals +50% damage to Wet targets.",
             DamageType.Poison => "Toxins and venom.",
             DamageType.Frost => "Biting cold. Refreshes Frostbite on a target that has it.",

@@ -17,6 +17,7 @@ namespace SagesOfOzvaram.Combat
         Blunt,    // bludgeoning - maces, staves, shields, fists
         Magical,  // arcane spell damage
         Light,    // holy/radiant magic - e.g. a Cleric's blessed mace
+        Dark,     // shadow magic, Light's opposite - e.g. the Dusk Roachlin Priest's Shadow Weave
         Electric, // elemental - a Vectium racial vulnerability
         Poison,   // elemental - a Human racial vulnerability
         Frost,    // elemental - a Lethios racial vulnerability

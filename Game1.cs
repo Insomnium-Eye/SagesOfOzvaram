@@ -4569,6 +4569,12 @@ namespace SagesOfOzvaram
                 return;
             }
 
+            if (ability.IsTargetedHeal)
+            {
+                CastTargetedHeal(ability);
+                return;
+            }
+
             ShowCombatMessage($"{ability.Name} can't be used yet - no execution system for that effect.");
         }
 
@@ -6251,13 +6257,14 @@ namespace SagesOfOzvaram
         }
 
         /// <summary>
-        /// Cast an IsTargetedHeal spell (Tez's Mercy, Mercy Reach): opens the ally-targeting mode
-        /// with every living unit within Range, the caster included. Nothing is paid until a target
-        /// is actually picked (ExecuteTargetedHeal), so cancelling costs nothing.
+        /// Cast an IsTargetedHeal move (Tez's Mercy, Mercy Reach, or the Chitin Ward ABILITY -
+        /// `card` is null for the latter, since the Dusk Roachlin Priest has no deck/hand of its
+        /// own to remove a card from): opens the ally-targeting mode with every living unit
+        /// within Range, the caster included. Nothing is paid until a target is actually picked
+        /// (ExecuteTargetedHeal), so cancelling costs nothing.
         /// </summary>
-        private void CastTargetedHeal(SpellCard card)
+        private void CastTargetedHeal(Move move, SpellCard card = null)
         {
-            var move = card.Effect;
             int apCost = _playerUnit.GetEffectiveAPCost(move, null);
             if (apCost > _playerUnit.CurrentAP || move.MPCost > _playerUnit.CurrentMP)
             {
@@ -7927,7 +7934,7 @@ namespace SagesOfOzvaram
                 else if (spellCard.Effect.IsBeastBond)
                     CastBeastBond(spellCard);
                 else if (spellCard.Effect.IsTargetedHeal)
-                    CastTargetedHeal(spellCard);
+                    CastTargetedHeal(spellCard.Effect, spellCard);
                 else if (spellCard.Effect.IsAggroReduction)
                     CastAggroReduction(spellCard);
                 else if (spellCard.Effect.IsAggroGeneration)

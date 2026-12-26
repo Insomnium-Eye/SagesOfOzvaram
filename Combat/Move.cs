@@ -312,6 +312,14 @@ namespace SagesOfOzvaram.Combat
             HealFlat + (HealIntelligenceDivisor > 0f && healer != null ? (int)(healer.EffectiveIntelligence / HealIntelligenceDivisor) : 0);
 
         /// <summary>
+        /// A Types entry (BaseUnit.Types - Race plus ExtraTypes) that gets DOUBLE healing from
+        /// this move, e.g. "Roachlin" for Chitin Ward (the Dusk Roachlin Priest's heal ability,
+        /// on request: "Roachlin type units get healed for TWICE the ammount"). Null = no bonus,
+        /// every target heals the same. Applied in Combat.Healing.GetAmount.
+        /// </summary>
+        public string HealsDoubleForType { get; init; }
+
+        /// <summary>
         /// Pull to caster (e.g. Mercy Reach): the targeted ally is pulled to a free tile adjacent
         /// to the caster, passing through every tile on the way (the movement rule, see
         /// Game1.Movement.cs). Handled in Game1.ExecuteTargetedHeal.
@@ -793,7 +801,7 @@ namespace SagesOfOzvaram.Combat
               AnimationStaggerSeconds = AnimationStaggerSeconds, AnimationArcPixels = AnimationArcPixels, AnimationProjectileScale = AnimationProjectileScale,
               HealType = HealType, AggroReduction = AggroReduction, AggroGeneration = AggroGeneration, IsCleanse = IsCleanse, TargetedBuff = TargetedBuff,
               RevealRadius = RevealRadius, RevealTurns = RevealTurns, LightBeamTurns = LightBeamTurns,
-              HealIntelligenceDivisor = HealIntelligenceDivisor, PullsToCaster = PullsToCaster, IncludesCaster = IncludesCaster,
+              HealIntelligenceDivisor = HealIntelligenceDivisor, HealsDoubleForType = HealsDoubleForType, PullsToCaster = PullsToCaster, IncludesCaster = IncludesCaster,
               DamageByTargetAggro = DamageByTargetAggro, AggroDamagePercentPerInt = AggroDamagePercentPerInt,
               HealAuraRadius = HealAuraRadius, HealAuraBase = HealAuraBase, HealAuraIntDivisor = HealAuraIntDivisor, HealAuraUpkeepMP = HealAuraUpkeepMP,
               EmpowersNextMeleeAttack = EmpowersNextMeleeAttack, NextMeleeAttackBonusDamage = NextMeleeAttackBonusDamage, NextMeleeAttackBonusIntDivisor = NextMeleeAttackBonusIntDivisor,

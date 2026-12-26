@@ -19,9 +19,14 @@ namespace SagesOfOzvaram.Combat
             public bool WasWasted => Attempted > 0 && Healed == 0;
         }
 
-        /// <summary>How much `move` heals `target` for, before the max-HP cap: HealFlat (+ the healer's INT scaling, see Move.GetHealFlat) + HealPercentMaxHP of the target's max HP.</summary>
-        public static int GetAmount(Move move, BaseUnit target, BaseUnit healer = null) =>
-            move.GetHealFlat(healer) + (int)Math.Round(target.EffectiveMaxHP * move.HealPercentMaxHP);
+        /// <summary>How much `move` heals `target` for, before the max-HP cap: HealFlat (+ the healer's INT scaling, see Move.GetHealFlat) + HealPercentMaxHP of the target's max HP, doubled if `target.Types` contains Move.HealsDoubleForType (e.g. Chitin Ward healing a Roachlin).</summary>
+        public static int GetAmount(Move move, BaseUnit target, BaseUnit healer = null)
+        {
+            int amount = move.GetHealFlat(healer) + (int)Math.Round(target.EffectiveMaxHP * move.HealPercentMaxHP);
+            if (move.HealsDoubleForType != null && target.Types.Contains(move.HealsDoubleForType))
+                amount *= 2;
+            return amount;
+        }
 
         /// <summary>Heal `target` by `move`'s amount, typed by move.HealType.</summary>
         public static HealResult Apply(BaseUnit healer, BaseUnit target, Move move) =>

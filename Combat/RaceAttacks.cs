@@ -62,10 +62,19 @@ namespace SagesOfOzvaram.Combat
                     baseAccuracy: 1f, baseDamage: 0, isLeap: true) { AttackType = AttackType.Melee },
             },
 
+            // Shadow Weave reworked into a cone, on request ("The caster targets a tile, and
+            // shoots an 'Area of effect' shadow that damages anything in its path, towards the
+            // target. It should have a radius of three tiles.") - Move.HitsCone's reach IS its
+            // Range (see Frost Blast, WeaponCatalog.cs, the game's other cone attack), so "radius
+            // of three tiles" is just Range: 3, unchanged from before. Damage type changed from
+            // Magical to the new Dark (Combat.DamageType) per "should deal DARK magic damage" -
+            // INT scaling (intelligenceDivisor) also unchanged, since "Scales off of the Priest's
+            // INT" describes keeping the existing scaling, not re-deriving new numbers.
             [Race.DuskRoachlinPriest] = new List<Move> { new Move(
-                "Shadow Weave", "Weaves a strand of dark magic into the target from range.",
+                "Shadow Weave", "A cone of living shadow, scouring everything between caster and target.",
                 apCost: 1, mpCost: 0, range: 3,
-                baseAccuracy: 0.75f, baseDamage: 3, damageType: DamageType.Magical, intelligenceDivisor: 3.5f) { AttackType = AttackType.Ranged } },
+                baseAccuracy: 0.75f, baseDamage: 3, damageType: DamageType.Dark, intelligenceDivisor: 3.5f,
+                hitsCone: true, animationType: AttackAnimationType.Shooting) { AttackType = AttackType.Ranged } },
 
             // Consume moved to Combat.AbilityCatalog (on request): it was originally an innate
             // Move here, but since it only ever does anything while standing on a grass tile,
@@ -88,10 +97,22 @@ namespace SagesOfOzvaram.Combat
             // excluded - both scale with Intelligence, not Strength, as actual caster-type
             // attacks, not beasts throwing their own weight around; Nudge (AetherfluffBeetle) is
             // excluded too - 0 damage either way, "this creature isn't built to fight."
+            // Maul buffed on request ("Bearat's MAUL deals very little damage. It should be much
+            // higher, as this should be a simple 'attack' summon. Additionally, 'Maul' should
+            // have a decent chance to stun. Also add a bleeding chance."): still flat 1:1 STR
+            // (strengthDivisor 1f, no BaseDamage), just off a much higher Strength now (see
+            // Units.Summons.Bearat - raised 11 -> 18) rather than a new formula. 20% Stunned
+            // (matching the "decent chance to stun" every Blunt weapon with a stun chance
+            // already uses, e.g. Warhammer/Mace in WeaponCatalog) as the main InflictsStatusEffect,
+            // plus a 25% Bleeding roll (Minor, same rank Brambleboar's own Gore uses) as the
+            // independent SecondaryStatusEffect (e.g. Ice Spike's own main+secondary status shape)
+            // so a single hit can land a stun, a bleed, both, or neither.
             [Race.Bearat] = new List<Move> { new Move(
                 "Maul", "A heavy, clubbing swipe from a thick-hided brute.",
                 apCost: 1, mpCost: 0, range: 1,
-                baseAccuracy: 0.75f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f) { AttackType = AttackType.Melee } },
+                baseAccuracy: 0.75f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f,
+                inflictsStatusEffect: "Stunned", statusEffectChance: 0.20f, statusDurationTurns: 1,
+                secondaryStatusEffect: "Bleeding", secondaryStatusEffectChance: 0.25f, bleedRank: StatusRank.Minor) { AttackType = AttackType.Melee } },
 
             [Race.MirebackSlogger] = new List<Move> { new Move(
                 "Shove", "Puts its full armored weight behind a crushing push.",
