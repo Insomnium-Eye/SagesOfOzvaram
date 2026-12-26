@@ -402,6 +402,17 @@ namespace SagesOfOzvaram
                     new Tooltip("Aggression").Line("How much this unit wants to attack you (0-20).")
                         .Line($"At {AggroForcedTargetThreshold} or more it's forced to target you.", RichColors.Muted)));
 
+            // Height & Flight, on request: shows a flying unit's current altitude above ground -
+            // grounded (FlightAltitude 0) reads plainly rather than "+0.0 units", since that's
+            // the default/common state, not something actively achieved.
+            if (unit.CanFly)
+            {
+                string altitudeText = unit.FlightAltitude > 0
+                    ? $"Airborne, {unit.FlightAltitude:0.#} units ({unit.FlightAltitude * 2:0.#}m) above the ground"
+                    : "Grounded";
+                lines.Add(new RichLine().Add("Flight: ", RichColors.Muted).Add(altitudeText));
+            }
+
             // Attacks
             lines.Add(new RichLine());
             lines.Add(new RichLine().Add("Attacks", RichColors.Header));

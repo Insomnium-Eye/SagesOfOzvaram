@@ -335,6 +335,14 @@ namespace SagesOfOzvaram.Units
 
             StatusEffects.RemoveAll(e => e.Name == effect.Name || e.EffectiveFamily == effect.EffectiveFamily);
             StatusEffects.Add(effect);
+
+            // Height & Flight, on request: "any flying unit that gets Stunned, slept or knocked
+            // down should be forced to DESCEND to the ground, taking fall damage, and being
+            // grounded until it ascends again." Named rather than keyed off RestrictsActions in
+            // general, since Meditating also sets that flag but is self-induced, not one of the
+            // three named triggers - see ApplyKnockdown for the Knocked Down leg of this rule.
+            if (effect.Name == "Stunned" || effect.Name == "Deep Sleep")
+                ForceDescendForIncapacitation();
         }
 
         /// <summary>True if an active effect's BlocksFamilies includes `family` (e.g. Wet blocks "Burning") - ApplyStatusEffect refuses such an effect.</summary>
@@ -575,6 +583,40 @@ namespace SagesOfOzvaram.Units
         /// tile's own Height, that + this]; see Maps.Tile.Height.
         /// </summary>
         public double HeightUnits => RaceCatalog.GetModifiers(Race).HeightUnits;
+
+        /// <summary>Height & Flight, on request: whether this unit can use the Ascend/Descend turn-menu options at all (e.g. the Gloamraven Ossuary) - a generic flag, not a hardcoded Race check, same idiom as IsAmphibious/LeavesBrambleTrail.</summary>
+        public bool CanFly { get; set; } = false;
+
+        /// <summary>
+        /// Height & Flight, on request: how far this unit is currently floating ABOVE its own
+        /// tile's ground height, in Height-feature units - 0 (the default, every non-flying unit
+        /// forever) means grounded. Deliberately an OFFSET rather than an absolute altitude, so
+        /// walking onto a different tile (once sloped terrain exists) carries it correctly
+        /// without any extra sync code: this unit's actual height for Height & Flight purposes
+        /// is always `tile.Height + FlightAltitude` (see AttackResolver.ResolveAgainst/Game1.
+        /// DrawAttackPreview). Changed only by Ascend/Descend (Game1.ConfirmTurnMenuSelection) or
+        /// a forced descent (ForceDescendForIncapacitation).
+        /// </summary>
+        public double FlightAltitude { get; set; } = 0.0;
+
+        /// <summary>Height & Flight, on request: fall damage per height unit (2m) of altitude actually lost on a forced descent - a first-pass placeholder, "no formula yet," same as the signed accuracy/evasion rate (Move.HeightAccuracyRatePerUnit).</summary>
+        public const float HeightFallDamagePerUnit = 2f;
+
+        /// <summary>
+        /// Height & Flight, on request: "any flying unit that gets Stunned, slept or knocked
+        /// down should be forced to DESCEND to the ground, taking fall damage, and being
+        /// grounded until it ascends again - nothing auto-restores altitude." A no-op for a
+        /// grounded or non-flying unit (FlightAltitude already 0).
+        /// </summary>
+        private void ForceDescendForIncapacitation()
+        {
+            if (!CanFly || FlightAltitude <= 0)
+                return;
+            int fallDamage = (int)Math.Round(FlightAltitude * HeightFallDamagePerUnit);
+            FlightAltitude = 0.0;
+            if (fallDamage > 0)
+                TakeDamage(fallDamage, DamageType.Blunt);
+        }
 
         /// <summary>
         /// This unit's class (GDD §4.2). Any unit sharing a class gets that class's weapon
@@ -921,6 +963,7 @@ namespace SagesOfOzvaram.Units
 
             IsKnockedDown = true;
             KnockdownStandUpAPCost = standUpApCost;
+            ForceDescendForIncapacitation();
 
             // IsKnockedDown/KnockdownStandUpAPCost above stay the actual mechanical state (every
             // real check - Move.GetHitChance's -75%, TurnMenuBuilder's Move->Stand Up swap,

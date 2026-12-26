@@ -23,6 +23,7 @@ namespace SagesOfOzvaram.Units.Summons
             Evasion = 8;
             // No Inventory/EquippedWeapon - summons fight with their race's innate move only
             // (Precision Strike, via RaceAttacks), not weapons or cards.
+            CanFly = true; // Height & Flight, on request: the first flying unit - see Game1's Ascend/Descend turn-menu options.
         }
     }
 }

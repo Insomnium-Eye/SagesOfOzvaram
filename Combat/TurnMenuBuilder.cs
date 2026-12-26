@@ -175,6 +175,21 @@ namespace SagesOfOzvaram.Combat
                     options.Add(new TurnMenuOption { Id = "Move", Label = "Move" });
             }
 
+            // Height & Flight, on request: Ascend/Descend, 1 AP each, for a flying unit only
+            // (BaseUnit.CanFly - e.g. the Gloamraven Ossuary). Not gated by aggroLocked, same as
+            // Move above (vertical movement, same spirit as "can move toward it"). Descend only
+            // shown once actually above ground (FlightAltitude > 0) - "don't offer what can't
+            // work," same rule every other option here already follows; Ascend has no upper cap
+            // yet (a real ceiling system is still deferred), so it's always offered once CanFly
+            // and affordable.
+            if (unit.CanFly && !unit.IsKnockedDown)
+            {
+                if (unit.CurrentAP >= 1)
+                    options.Add(new TurnMenuOption { Id = "Ascend", Label = "Ascend" });
+                if (unit.FlightAltitude > 0 && unit.CurrentAP >= 1)
+                    options.Add(new TurnMenuOption { Id = "Descend", Label = "Descend" });
+            }
+
             // View Map: a free-look camera pan, not a real action - always available.
             options.Add(new TurnMenuOption { Id = "ViewMap", Label = "View Map" });
 

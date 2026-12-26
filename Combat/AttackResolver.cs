@@ -517,22 +517,22 @@ namespace SagesOfOzvaram.Combat
 
             // Height & Flight, on request: a hard gate BEFORE anything else (even Vital
             // Shot/Unavoidable) - if the move's own height reach band doesn't overlap the
-            // target's own height span at all, it simply can't reach it, full stop. On every
-            // current (flat, Height = 0 everywhere) map this is always satisfied, since every
-            // grounded unit's span starts at 0 - this only matters once sloped terrain or flying
-            // units exist (Height & Flight passes 2/3).
-            double attackerTileHeight = map?.GetTile(attackerHex.col, attackerHex.row)?.Height ?? 0.0;
-            double targetTileHeight = map?.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0;
-            double targetSpanMin = targetTileHeight;
-            double targetSpanMax = targetTileHeight + target.HeightUnits;
-            double attackerReachMin = attackerTileHeight - move.ResolvedHeightReachBelow;
-            double attackerReachMax = attackerTileHeight + move.ResolvedHeightReachAbove;
+            // target's own height span at all, it simply can't reach it, full stop. Each unit's
+            // own actual height is its tile's Height plus its own FlightAltitude (0 for every
+            // grounded/non-flying unit, so this collapses to tile height alone until Flight is
+            // actually in use - see BaseUnit.FlightAltitude).
+            double attackerHeight = (map?.GetTile(attackerHex.col, attackerHex.row)?.Height ?? 0.0) + attacker.FlightAltitude;
+            double targetHeight = (map?.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0) + target.FlightAltitude;
+            double targetSpanMin = targetHeight;
+            double targetSpanMax = targetHeight + target.HeightUnits;
+            double attackerReachMin = attackerHeight - move.ResolvedHeightReachBelow;
+            double attackerReachMax = attackerHeight + move.ResolvedHeightReachAbove;
             if (attackerReachMax < targetSpanMin || attackerReachMin > targetSpanMax)
             {
                 GameLogger.Log($"[roll] {attacker.Name} {move.Name} can't reach {target.Name}: out of height reach");
                 return outcome; // out of height reach - a hard miss, nothing else happens
             }
-            double heightDifference = attackerTileHeight - targetTileHeight;
+            double heightDifference = attackerHeight - targetHeight;
 
             // Vital Shot, on request: the attacker's NEXT attack (the first ResolveAgainst call
             // this matches) is a guaranteed hit AND a guaranteed crit, ignoring the move's own

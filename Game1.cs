@@ -3044,6 +3044,21 @@ namespace SagesOfOzvaram
             {
                 OpenReleaseTargeting();
             }
+            else if (optionId == "Ascend")
+            {
+                // breaksInvisibility: false - vertical movement, same exemption Move/Guard already get.
+                _playerUnit.SpendAP(1, breaksInvisibility: false);
+                _playerUnit.FlightAltitude += 1.0;
+                ShowCombatMessage($"{_playerUnit.Name} ascends.");
+                _turnMenuIndex = 0;
+            }
+            else if (optionId == "Descend")
+            {
+                _playerUnit.SpendAP(1, breaksInvisibility: false);
+                _playerUnit.FlightAltitude = Math.Max(0.0, _playerUnit.FlightAltitude - 1.0);
+                ShowCombatMessage($"{_playerUnit.Name} descends.");
+                _turnMenuIndex = 0;
+            }
         }
 
         /// <summary>
@@ -10361,8 +10376,8 @@ namespace SagesOfOzvaram
             var attackerHex = _hexGrid.WorldToHex(_playerUnit.Position);
             var targetHex = _hexGrid.WorldToHex(target.Position);
             int distance = _hexGrid.GetDistance(attackerHex.col, attackerHex.row, targetHex.col, targetHex.row);
-            double heightDifference = (_map.GetTile(attackerHex.col, attackerHex.row)?.Height ?? 0.0)
-                - (_map.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0);
+            double heightDifference = ((_map.GetTile(attackerHex.col, attackerHex.row)?.Height ?? 0.0) + _playerUnit.FlightAltitude)
+                - ((_map.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0) + target.FlightAltitude);
 
             int damage = _pendingMove.GetDamage(_playerUnit, target, _pendingSourceWeapon);
             float hitChance = _pendingMove.Unavoidable ? 1f : _pendingMove.GetHitChance(_playerUnit, target, _pendingSourceWeapon, distance, heightDifference);
