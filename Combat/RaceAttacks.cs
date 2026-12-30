@@ -155,22 +155,37 @@ namespace SagesOfOzvaram.Combat
                 baseAccuracy: 0.80f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 1f) { AttackType = AttackType.Melee } },
 
             [Race.GloamravenOssuary] = new List<Move> { new Move(
-                "Precision Strike", "Dives from up to 3 tiles away onto its target, then swoops back up to its own height. The higher it dives from, the harder it hits - and the more AP the dive costs.",
+                "Precision Strike", "Dives onto a target up to 3 tiles away and lands beside it on the ground - hit or miss. A hit leaves it bleeding. Costs 1 AP. The further and higher the dive, the harder it hits but the less likely it is to land: a point-blank strike from the ground barely scratches but almost never misses; a dive from the Sky 3 tiles out is devastating but rarely connects.",
                 apCost: 1, mpCost: 0, range: 3,
-                baseAccuracy: 0.85f, baseDamage: 0, damageType: DamageType.Sharp, strengthDivisor: 1f,
-                critChance: 0.30f, critMultiplier: 3f)
-                // Reworked on request: a dive. Reaches any target within 3 tiles that's at or
-                // below the Ossuary (it can't dive upward - reach above 0, reach below
-                // unlimited), deals +25% damage per height unit above the target, and costs
-                // max(1, ceil(height difference)) AP, the same rule Grab uses. The Ossuary's own
-                // position and FlightAltitude are unchanged - it swoops back afterward.
+                baseAccuracy: 0.95f, baseDamage: 2, damageType: DamageType.Sharp, strengthDivisor: 4f,
+                critChance: 0.30f, critMultiplier: 3f,
+                inflictsStatusEffect: "Bleeding", bleedRank: StatusRank.Minor, statusEffectChance: 1f)
+                // A dive. Reaches any target within 3 tiles that's at or below the Ossuary
+                // (it can't dive upward). Damage and accuracy scale with dive steps (distance +
+                // levels above the target). The dive itself is a flat 1 AP - the height's AP
+                // cost is paid by climbing (Grounded -> Sky = 2 AP), so soar + full dive fits in
+                // one 3-AP turn. Lands beside the target on the ground afterward, hit or miss.
                 { AttackType = AttackType.Melee, HeightReachAboveSelf = 0.0, HeightReachBelowSelf = 99.0,
-                  HeightScaledAPCost = true, DamagePercentPerHeightAbove = 0.25f } },
+                  DamagePercentPerDiveStep = 1.25f, DiveStepAccuracyPenalty = 0.175f,
+                  MovesAdjacentToTarget = true } },
 
-            [Race.RootmossStonegloom] = new List<Move> { new Move(
-                "Stone Slam", "A slow, immense blow with the weight of old stone behind it.",
-                apCost: 1, mpCost: 0, range: 1,
-                baseAccuracy: 0.70f, baseDamage: 0, damageType: DamageType.Blunt, strengthDivisor: 1f) { AttackType = AttackType.Melee } },
+            // Golem kit, on request. Golem Slam: heavy, scales with STR and DEF, big stun chance
+            // (2 AP so a 3-AP golem can't slam twice a turn and chain stuns). Boulder Toss:
+            // up to 4 tiles, ~60% to hit, fair STR damage, 20% stun.
+            [Race.RootmossStonegloom] = new List<Move> {
+                new Move(
+                    "Golem Slam", "Brings its full stone weight down on an adjacent target. Hits harder the stronger and tougher the golem is (STR and DEF), and will likely stun the target for a turn.",
+                    apCost: 2, mpCost: 0, range: 1,
+                    baseAccuracy: 0.80f, baseDamage: 2, damageType: DamageType.Blunt, strengthDivisor: 1.5f,
+                    inflictsStatusEffect: "Stunned", statusEffectChance: 0.60f, statusDurationTurns: 1)
+                    { AttackType = AttackType.Melee, DefenseDivisor = 2f },
+                new Move(
+                    "Boulder Toss", "Tears loose a boulder and hurls it at a target up to 4 tiles away. Clumsy, but it hurts (scales with STR), with a chance to stun for a turn.",
+                    apCost: 1, mpCost: 0, range: 4,
+                    baseAccuracy: 0.60f, baseDamage: 2, damageType: DamageType.Blunt, strengthDivisor: 1.5f,
+                    inflictsStatusEffect: "Stunned", statusEffectChance: 0.20f, statusDurationTurns: 1,
+                    animationType: AttackAnimationType.Shooting)
+                    { AttackType = AttackType.Ranged, AnimationArcPixels = 40f, AnimationProjectileScale = 2.2f } },
         };
 
         /// <summary>

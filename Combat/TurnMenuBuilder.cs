@@ -24,6 +24,27 @@ namespace SagesOfOzvaram.Combat
     /// </summary>
     public static class TurnMenuBuilder
     {
+        /// <summary>Flight levels: one option per level other than the current one, if affordable - "Fly High (1 AP)", "Soar to Sky (2 AP)", "Land (1 AP)", ... Id is "Fly:&lt;level&gt;" (Game1.ConfirmTurnMenuSelection).</summary>
+        private static void AddFlightLevelOptions(BaseUnit unit, List<TurnMenuOption> options)
+        {
+            var current = unit.FlightLevel;
+            foreach (var level in new[] { FlightLevel.Sky, FlightLevel.High, FlightLevel.Grounded })
+            {
+                if (level == current)
+                    continue;
+                int cost = BaseUnit.FlightLevelChangeAPCost(current, level);
+                if (unit.CurrentAP < cost)
+                    continue;
+                string verb = level switch
+                {
+                    FlightLevel.Sky => "Soar to Sky",
+                    FlightLevel.High => level > current ? "Fly High" : "Descend to High",
+                    _ => "Land",
+                };
+                options.Add(new TurnMenuOption { Id = $"Fly:{level}", Label = $"{verb} ({cost} AP)" });
+            }
+        }
+
         public static List<TurnMenuOption> Build(BaseUnit unit, GameMode mode, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, IEnumerable<DroppedItem> droppedItems, bool isStandingOnGrass = false,
             IReadOnlyList<BaseUnit> forcedTargets = null)
         {
@@ -62,7 +83,7 @@ namespace SagesOfOzvaram.Combat
 
             // Grab (the Gloamraven Ossuary's signature ability, on request - "architecturally
             // similar to... Pinning, but standalone"): the GRABBER's own side - its turn menu
-            // collapses to just Ascend/Descend/Let Go while it's holding a captive (on request -
+            // collapses to just its flight-level options, Let Go and End while it's holding a captive (on request -
             // no Attack, Abilities or Move; talons are full). Descend only while actually
             // airborne. Mirrors Pinning's own early-return shape above, just under a different
             // status name.
@@ -70,11 +91,10 @@ namespace SagesOfOzvaram.Combat
             if (grabbing != null)
             {
                 var grabOptions = new List<TurnMenuOption>();
-                if (unit.CurrentAP >= 1)
-                    grabOptions.Add(new TurnMenuOption { Id = "Ascend", Label = "Ascend" });
-                if (unit.CurrentAP >= 1 && unit.FlightAltitude > 0)
-                    grabOptions.Add(new TurnMenuOption { Id = "Descend", Label = "Descend" });
+                AddFlightLevelOptions(unit, grabOptions);
                 grabOptions.Add(new TurnMenuOption { Id = "LetGo", Label = "Let Go" });
+                // End: keep holding and pass the turn (on request) - always available, no cost.
+                grabOptions.Add(new TurnMenuOption { Id = "End", Label = "End" });
                 return grabOptions;
             }
 
@@ -213,13 +233,10 @@ namespace SagesOfOzvaram.Combat
             // work," same rule every other option here already follows; Ascend has no upper cap
             // yet (a real ceiling system is still deferred), so it's always offered once CanFly
             // and affordable.
+            // Reworked on request into three set levels (Grounded/High/Sky) - one "Fly:" option
+            // per other level, costing 1 AP per level crossed. See AddFlightLevelOptions.
             if (unit.CanFly && !unit.IsKnockedDown)
-            {
-                if (unit.CurrentAP >= 1)
-                    options.Add(new TurnMenuOption { Id = "Ascend", Label = "Ascend" });
-                if (unit.FlightAltitude > 0 && unit.CurrentAP >= 1)
-                    options.Add(new TurnMenuOption { Id = "Descend", Label = "Descend" });
-            }
+                AddFlightLevelOptions(unit, options);
 
             // View Map: a free-look camera pan, not a real action - always available.
             options.Add(new TurnMenuOption { Id = "ViewMap", Label = "View Map" });
@@ -248,7 +265,7 @@ namespace SagesOfOzvaram.Combat
             var unitHex = grid.WorldToHex(unit.Position);
             return unit.AvailableMovesWithSource.Any(entry =>
                 unit.GetEffectiveAPCost(entry.Move, entry.SourceWeapon) <= unit.CurrentAP
-                && forcedTargets.Any(t => grid.GetDistance(unitHex.col, unitHex.row, grid.WorldToHex(t.Position).col, grid.WorldToHex(t.Position).row)
+                && forcedTargets.Any(t => entry.Move.GetTargetingDistance(unit, t, grid.GetDistance(unitHex.col, unitHex.row, grid.WorldToHex(t.Position).col, grid.WorldToHex(t.Position).row))
                     <= entry.Move.GetEffectiveRange(unit, entry.SourceWeapon)));
         }
 

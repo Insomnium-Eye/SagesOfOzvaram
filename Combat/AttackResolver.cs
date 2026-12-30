@@ -508,14 +508,16 @@ namespace SagesOfOzvaram.Combat
                  - ((map?.GetTile(t.col, t.row)?.Height ?? 0.0) + target.FlightAltitude);
         }
 
-        /// <summary>The AP `move` really costs against `target`: GetEffectiveAPCost, raised to ceil(|height difference|) for a HeightScaledAPCost move (Precision Strike) when there's a specific target.</summary>
+        /// <summary>The AP `move` really costs against `target`: GetEffectiveAPCost, plus 1 per 2 dive steps (Move.GetDiveSteps) for a DiveScaledAPCost move (Precision Strike) when there's a specific target.</summary>
         public static int GetAttackAPCost(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon, HexGrid grid, Map map)
         {
             int baseCost = attacker.GetEffectiveAPCost(move, sourceWeapon);
-            if (!move.HeightScaledAPCost || target == null)
+            if (!move.DiveScaledAPCost || target == null)
                 return baseCost;
-            int heightCost = (int)Math.Ceiling(Math.Abs(GetHeightDifference(attacker, target, grid, map)) - 1e-9);
-            return Math.Max(baseCost, heightCost);
+            var a = grid.WorldToHex(attacker.Position);
+            var t = grid.WorldToHex(target.Position);
+            int steps = Move.GetDiveSteps(attacker, target, grid.GetDistance(a.col, a.row, t.col, t.row));
+            return baseCost + steps / 2;
         }
 
         private static AttackOutcome ResolveAgainst(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
@@ -542,18 +544,32 @@ namespace SagesOfOzvaram.Combat
             // actually in use - see BaseUnit.FlightAltitude).
             double attackerHeight = (map?.GetTile(attackerHex.col, attackerHex.row)?.Height ?? 0.0) + attacker.FlightAltitude;
             double targetHeight = (map?.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0) + target.FlightAltitude;
-            double targetSpanMin = targetHeight;
-            double targetSpanMax = targetHeight + target.HeightUnits;
-            double attackerReachMin = attackerHeight - move.ResolvedHeightReachBelow;
-            double attackerReachMax = attackerHeight + move.ResolvedHeightReachAbove;
+            // Flight levels (on request): for a single-target move with no explicit height reach,
+            // flying height is handled as extra distance (1 tile per level - see
+            // Move.GetTargetingDistance) instead of raw height units, so only terrain height
+            // goes through the reach-band check. AoE moves and explicit overrides (Precision
+            // Strike can't dive upward) keep the full height check.
+            bool levelsAsDistance = move.RequiresTarget && !move.HeightReachAboveSelf.HasValue && !move.HeightReachBelowSelf.HasValue;
+            double bandAttacker = levelsAsDistance ? attackerHeight - attacker.FlightAltitude : attackerHeight;
+            double bandTarget = levelsAsDistance ? targetHeight - target.FlightAltitude : targetHeight;
+            double targetSpanMin = bandTarget;
+            double targetSpanMax = bandTarget + target.HeightUnits;
+            double attackerReachMin = bandAttacker - move.ResolvedHeightReachBelow;
+            double attackerReachMax = bandAttacker + move.ResolvedHeightReachAbove;
             if (attackerReachMax < targetSpanMin || attackerReachMin > targetSpanMax)
             {
                 GameLogger.Log($"[roll] {attacker.Name} {move.Name} can't reach {target.Name}: out of height reach");
                 return outcome; // out of height reach - a hard miss, nothing else happens
             }
+            int levelGap = Move.GetFlightLevelGap(attacker, target);
+            if (levelsAsDistance && levelGap > 0 && distanceTiles + levelGap > move.GetEffectiveRange(attacker, sourceWeapon))
+            {
+                GameLogger.Log($"[roll] {attacker.Name} {move.Name} can't reach {target.Name}: {distanceTiles} tiles + {levelGap} flight levels is beyond range");
+                return outcome;
+            }
             double heightDifference = attackerHeight - targetHeight;
             // Dive damage (Precision Strike): scales with how far above the target the attacker is.
-            damageMultiplier *= move.GetHeightDamageMultiplier(heightDifference);
+            damageMultiplier *= move.GetHeightDamageMultiplier(attacker, target, distanceTiles);
 
             // Vital Shot, on request: the attacker's NEXT attack (the first ResolveAgainst call
             // this matches) is a guaranteed hit AND a guaranteed crit, ignoring the move's own

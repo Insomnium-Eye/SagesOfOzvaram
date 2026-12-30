@@ -89,7 +89,7 @@ namespace SagesOfOzvaram
             switch (_currentMatchMode)
             {
                 case MatchMode.Debug:
-                    EnterTestMode();
+                    EnterTestMode(_activeDebugScenario);
                     _cameraTarget = _turnSystem.CurrentUnit.Position;
                     _hasAutoAdvancedThisTurn = false;
                     _hasAiActedThisTurn = false;

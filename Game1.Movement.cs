@@ -128,6 +128,45 @@ namespace SagesOfOzvaram
         }
 
         /// <summary>
+        /// Dive strikes (Move.MovesAdjacentToTarget - Precision Strike): after the attack
+        /// resolves, hit or miss, the attacker lands on the free tile beside the target that's
+        /// closest to where it dove from, travelling there in a straight line (so the movement
+        /// rule's tile effects apply), and ends the dive Grounded (on request). Stays put
+        /// horizontally if it's already adjacent or there's no free tile beside the target.
+        /// </summary>
+        private void ApplyDiveLanding(BaseUnit attacker, Move move, BaseUnit target)
+        {
+            if (move == null || !move.MovesAdjacentToTarget || target == null || !attacker.IsAlive)
+                return;
+
+            if (attacker.CanFly && attacker.FlightLevel != FlightLevel.Grounded)
+            {
+                attacker.FlightLevel = FlightLevel.Grounded;
+                GameLogger.Log($"[dive] {attacker.Name} ends its dive on the ground");
+            }
+
+            var fromHex = _hexGrid.WorldToHex(attacker.Position);
+            var targetHex = _hexGrid.WorldToHex(target.Position);
+            if (_hexGrid.GetDistance(fromHex.col, fromHex.row, targetHex.col, targetHex.row) <= 1)
+                return;
+
+            var occupied = GetDestinationBlockingTiles(attacker);
+            var landing = _hexGrid.GetNeighbors(targetHex.col, targetHex.row)
+                .Where(n => _hexGrid.IsInBounds(n.col, n.row) && Pathfinder.IsPassable(_hexGrid, _map, n.col, n.row, occupied))
+                .OrderBy(n => _hexGrid.GetDistance(n.col, n.row, fromHex.col, fromHex.row))
+                .Cast<(int col, int row)?>()
+                .FirstOrDefault();
+            if (landing == null)
+            {
+                GameLogger.Log($"[dive] {attacker.Name} has nowhere to land beside {target.Name} - stays put");
+                return;
+            }
+
+            var end = MoveUnitStraightTo(attacker, landing.Value, MovementKind.Leap);
+            GameLogger.Log($"[dive] {attacker.Name} lands at ({end.col},{end.row}) beside {target.Name}");
+        }
+
+        /// <summary>
         /// Mercy Reach (Move.PullsToCaster): pull ally `target` to the free tile next to the
         /// caster closest to it - flying through every tile on the way, so beams/traps there
         /// apply - then heal it a little (Move.GetHealFlat). Refused, nothing spent, if there's

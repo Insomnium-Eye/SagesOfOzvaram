@@ -251,15 +251,23 @@ namespace SagesOfOzvaram.Units
                 _toss = null;
         }
 
-        /// <summary>Height & Flight, on request ("the sprite itself shuld go up or down based on their ascent/descent"): screen pixels a flying unit's sprite lifts per FlightAltitude unit - a plain visual pixel offset, the same "already in world/pixel space" convention the knockback toss's own LegArcHeights already use, not tied to HexGrid.TileSize/zoom.</summary>
-        public const float FlightAltitudePixelsPerUnit = 24f;
+        /// <summary>Flight levels (reworked on request): screen pixels a flying unit's sprite lifts at High / Sky - fixed per level rather than per height unit, since Sky's 10 units would otherwise throw the sprite far off its tile.</summary>
+        public const float FlightLiftPixelsHigh = 36f;
+        public const float FlightLiftPixelsSky = 80f;
+
+        private float FlightLiftPixels => FlightLevel switch
+        {
+            FlightLevel.Sky => FlightLiftPixelsSky,
+            FlightLevel.High => FlightLiftPixelsHigh,
+            _ => 0f,
+        };
 
         /// <summary>Where to draw this unit right now: its Position (lifted by FlightAltitude, if any - see Game1's matching ground shadow), or a point along a knockback toss (also lifted, on top of the toss's own arc).</summary>
         public Vector2 DrawPosition
         {
             get
             {
-                var altitudeLift = new Vector2(0f, (float)FlightAltitude * FlightAltitudePixelsPerUnit);
+                var altitudeLift = new Vector2(0f, FlightLiftPixels);
                 if (_toss == null)
                     return Position - altitudeLift;
                 float t = _toss.Elapsed - _toss.Delay;
@@ -605,6 +613,40 @@ namespace SagesOfOzvaram.Units
         /// a forced descent (ForceDescendForIncapacitation).
         /// </summary>
         public double FlightAltitude { get; set; } = 0.0;
+
+        /// <summary>
+        /// Flight levels, reworked on request: a flier is always at one of three set heights -
+        /// Grounded (0), High (3 units = 6m, ~20 ft - out of melee reach) or Sky (10 units = 20m -
+        /// only Range 10+ moves reach it). Changing level costs 1 AP per level moved (Grounded
+        /// &lt;-&gt; High 1, High &lt;-&gt; Sky 1, Grounded &lt;-&gt; Sky 2) - see FlightLevelChangeAPCost and
+        /// TurnMenuBuilder's "Fly:" options. FlightAltitude stays the real number every height
+        /// formula reads; this is just the named view of it.
+        /// </summary>
+        public FlightLevel FlightLevel
+        {
+            get => FlightAltitude >= SkyAltitude ? FlightLevel.Sky : FlightAltitude >= HighAltitude ? FlightLevel.High : FlightLevel.Grounded;
+            set => FlightAltitude = AltitudeOf(value);
+        }
+
+        public const double HighAltitude = 3.0;
+        public const double SkyAltitude = 10.0;
+
+        public static double AltitudeOf(FlightLevel level) => level switch
+        {
+            FlightLevel.Sky => SkyAltitude,
+            FlightLevel.High => HighAltitude,
+            _ => 0.0,
+        };
+
+        /// <summary>AP to move between two flight levels: 1 per level crossed.</summary>
+        public static int FlightLevelChangeAPCost(FlightLevel from, FlightLevel to) => Math.Abs((int)to - (int)from);
+
+        public static string FlightLevelName(FlightLevel level) => level switch
+        {
+            FlightLevel.Sky => "Sky",
+            FlightLevel.High => "High",
+            _ => "Grounded",
+        };
 
         /// <summary>Height & Flight, on request: fall damage per height unit (2m) of altitude actually lost on a forced descent - a first-pass placeholder, "no formula yet," same as the signed accuracy/evasion rate (Move.HeightAccuracyRatePerUnit).</summary>
         public const float HeightFallDamagePerUnit = 2f;
@@ -1468,7 +1510,7 @@ namespace SagesOfOzvaram.Units
         public bool IsBeast => ExtraTypes.Contains("Beast");
 
         /// <summary>Whether this unit can pick items up off the ground at all - never for beasts or non-creatures (Portal).</summary>
-        public bool CanPickUpItems => !IsBeast && Race != Race.GenericPortal;
+        public bool CanPickUpItems => !IsBeast && !ExtraTypes.Contains("Golem") && Race != Race.GenericPortal;
 
         /// <summary>Every Type this unit counts as: its Race, "Spellcaster" if IsSpellcaster, then ExtraTypes.</summary>
         public List<string> Types
@@ -1833,4 +1875,6 @@ namespace SagesOfOzvaram.Units
         /// </summary>
         public bool IsAlive => HP > 0;
     }
+    /// <summary>The three set flight heights (see BaseUnit.FlightLevel).</summary>
+    public enum FlightLevel { Grounded = 0, High = 1, Sky = 2 }
 }

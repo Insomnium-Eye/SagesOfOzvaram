@@ -16,6 +16,11 @@ namespace SagesOfOzvaram.Combat
         public float StrengthDivisor;
         public float StrBonus;
 
+        /// <summary>Move.DefenseDivisor (Golem Slam): the attacker's Defense, the divisor and the resulting bonus.</summary>
+        public int AttackerDefense;
+        public float DefenseDivisor;
+        public float DefBonus;
+
         public int AttackerEffectiveIntelligence;
         public float IntelligenceDivisor;
         public float IntBonus;

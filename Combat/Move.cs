@@ -563,24 +563,53 @@ namespace SagesOfOzvaram.Combat
         public double ResolvedHeightReachBelow => HeightReachBelowSelf ?? Range;
 
         /// <summary>
-        /// Height-scaled AP cost, on request (Precision Strike - "height difference AP cost
-        /// should be taken into consideration"): the move costs max(its own AP cost,
-        /// ceil(|attacker height - target height|)) against a specific target - the same rule
-        /// Grab already uses (Game1.ExecuteGrab). See AttackResolver.GetAttackAPCost.
+        /// Dive strikes (Precision Strike, reworked on request - "the further and higher the
+        /// Ossuary is, the more the AP cost and damage, but lower the accuracy"). Everything
+        /// scales off one number, the dive's STEPS (GetDiveSteps): tiles beyond adjacent, plus
+        /// flight levels above the target. Adjacent on the ground = 0 steps; 3 tiles away from
+        /// Sky over a grounded target = 4 steps.
+        ///   - AP (DiveScaledAPCost, optional; Precision Strike leaves it off): base AP + 1 per 2 steps.
+        ///   - Damage (DamagePercentPerDiveStep): x(1 + this * steps).
+        ///   - Accuracy (DiveStepAccuracyPenalty): -this per step, replacing the generic
+        ///     per-height-unit accuracy bonus for this move.
+        ///   - MovesAdjacentToTarget: the attacker lands beside the target afterward, hit or miss
+        ///     (Game1.ApplyDiveLanding) and drops to Grounded.
         /// </summary>
-        public bool HeightScaledAPCost { get; init; }
+        public bool DiveScaledAPCost { get; init; }
+
+        /// <summary>Damage bonus = the attacker's raw Defense / this (0 = none). Golem Slam hits harder the tougher the golem is.</summary>
+        public float DefenseDivisor { get; init; }
+        public float DamagePercentPerDiveStep { get; init; }
+        public float DiveStepAccuracyPenalty { get; init; }
+        public bool MovesAdjacentToTarget { get; init; }
+
+        /// <summary>Flight levels: accuracy lost per level between attacker and target (on top of each level counting as a tile of distance).</summary>
+        public const float FlightLevelAccuracyPenalty = 0.20f;
+
+        /// <summary>How many flight levels apart two units are (0 for a null target, e.g. a Tree).</summary>
+        public static int GetFlightLevelGap(BaseUnit attacker, BaseUnit target) =>
+            attacker == null || target == null ? 0 : System.Math.Abs((int)attacker.FlightLevel - (int)target.FlightLevel);
 
         /// <summary>
-        /// Dive damage, on request (Precision Strike - "the higher the Ossuary, the higher the
-        /// damage"): +this fraction of the hit's damage per height unit the attacker is ABOVE
-        /// its target (0.25 = +25% per unit). No bonus at equal height or below. See
-        /// GetHeightDamageMultiplier / AttackResolver.ResolveAgainst.
+        /// Distance to `target` as far as this move's Range is concerned: horizontal tiles plus 1
+        /// per flight level between them - except for a dive strike (Precision Strike), whose
+        /// Range is purely horizontal since its height is already part of its dive steps.
         /// </summary>
-        public float DamagePercentPerHeightAbove { get; init; }
+        public int GetTargetingDistance(BaseUnit attacker, BaseUnit target, int horizontalDistance) =>
+            DiveStepAccuracyPenalty > 0f ? horizontalDistance : horizontalDistance + GetFlightLevelGap(attacker, target);
 
-        /// <summary>Damage multiplier from DamagePercentPerHeightAbove for a given attacker-minus-target height difference - 1 when the move has no dive bonus or the attacker isn't above.</summary>
-        public float GetHeightDamageMultiplier(double heightDifference) =>
-            DamagePercentPerHeightAbove > 0f && heightDifference > 0 ? 1f + DamagePercentPerHeightAbove * (float)heightDifference : 1f;
+        /// <summary>Dive steps for a dive strike: tiles beyond adjacent, plus flight levels the attacker is above the target.</summary>
+        public static int GetDiveSteps(BaseUnit attacker, BaseUnit target, int distanceTiles) =>
+            System.Math.Max(0, distanceTiles - 1)
+            + (attacker != null && target != null ? System.Math.Max(0, (int)attacker.FlightLevel - (int)target.FlightLevel) : 0);
+
+        /// <summary>Damage multiplier from DamagePercentPerDiveStep - 1 for any non-dive move.</summary>
+        public float GetHeightDamageMultiplier(BaseUnit attacker, BaseUnit target, int distanceTiles)
+        {
+            if (DamagePercentPerDiveStep <= 0f || attacker == null || target == null)
+                return 1f;
+            return 1f + DamagePercentPerDiveStep * GetDiveSteps(attacker, target, distanceTiles);
+        }
         public DamageType DamageType { get; }         // which stat (DEF/RES) mitigates this hit
         public AttackAnimationType AnimationType { get; } // Slash (default - melee swing near the target) or Shooting (projectile from attacker to target) - see Game1's attack-animation spawning
 
@@ -868,7 +897,9 @@ namespace SagesOfOzvaram.Combat
               ShieldWallAuraRadius = ShieldWallAuraRadius, ShieldWallReductionPercent = ShieldWallReductionPercent,
               HitsPathRadius = HitsPathRadius, ExecutesBelowHPPercent = ExecutesBelowHPPercent, ChargesCaster = ChargesCaster,
               HeightReachAboveSelf = HeightReachAboveSelf, HeightReachBelowSelf = HeightReachBelowSelf,
-              HeightScaledAPCost = HeightScaledAPCost, DamagePercentPerHeightAbove = DamagePercentPerHeightAbove };
+              DiveScaledAPCost = DiveScaledAPCost, DamagePercentPerDiveStep = DamagePercentPerDiveStep,
+              DiveStepAccuracyPenalty = DiveStepAccuracyPenalty, MovesAdjacentToTarget = MovesAdjacentToTarget,
+              DefenseDivisor = DefenseDivisor };
         }
 
         /// <summary>
@@ -941,6 +972,13 @@ namespace SagesOfOzvaram.Combat
                 breakdown.StrengthDivisor = StrengthDivisor;
                 breakdown.StrBonus = attacker.EffectiveStrength / StrengthDivisor;
                 bonus += breakdown.StrBonus;
+            }
+            if (DefenseDivisor > 0f)
+            {
+                breakdown.AttackerDefense = attacker.Defense;
+                breakdown.DefenseDivisor = DefenseDivisor;
+                breakdown.DefBonus = attacker.Defense / DefenseDivisor;
+                bonus += breakdown.DefBonus;
             }
             if (IntelligenceDivisor > 0f)
             {
@@ -1024,11 +1062,22 @@ namespace SagesOfOzvaram.Combat
         {
             float chance = BaseAccuracy;
 
-            // Height & Flight, on request: shooting down at something lower is easier, shooting
-            // up at something higher is harder - heightDifference is signed (attacker's own
-            // height minus target's), already computed by the caller (see AttackResolver.
-            // ResolveAgainst) since only it has live map/position access.
-            chance += (float)heightDifference * HeightAccuracyRatePerUnit;
+            // Flight levels (on request): every level between attacker and target counts as one
+            // more tile of distance (for AccuracyBands/AccuracyFalloffPerTile below) AND costs
+            // FlightLevelAccuracyPenalty on its own. Terrain height (tile Height) still gives the
+            // old signed per-unit bonus - shooting down is easier, up is harder - with the flight
+            // part of heightDifference taken back out so it isn't counted twice.
+            // A dive strike replaces all of that with its own per-step penalty.
+            int levelGap = GetFlightLevelGap(attacker, target);
+            if (DiveStepAccuracyPenalty > 0f)
+                chance -= DiveStepAccuracyPenalty * GetDiveSteps(attacker, target, distanceTiles);
+            else
+            {
+                double terrainDifference = heightDifference - (attacker.FlightAltitude - (target?.FlightAltitude ?? 0.0));
+                chance += (float)terrainDifference * HeightAccuracyRatePerUnit;
+                chance -= FlightLevelAccuracyPenalty * levelGap;
+                distanceTiles += levelGap;
+            }
 
             if (AccuracyBands != null)
             {

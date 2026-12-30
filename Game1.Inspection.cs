@@ -162,7 +162,7 @@ namespace SagesOfOzvaram
                 // unit currently airborne over this tile shows how high, right where a player
                 // would naturally look to find out what's hovering above a given spot.
                 if (unit.IsAlive && unit.CanFly && unit.FlightAltitude > 0)
-                    line.Add($"  (airborne, {unit.FlightAltitude:0.#} units / {unit.FlightAltitude * 2:0.#}m up)", RichColors.Condition);
+                    line.Add($"  (flying {BaseUnit.FlightLevelName(unit.FlightLevel)}, {unit.FlightAltitude * 2:0.#}m up)", RichColors.Condition);
                 if (unit.IsAlive)
                 {
                     var effectSpans = unit.StatusEffects
@@ -420,7 +420,7 @@ namespace SagesOfOzvaram
             if (unit.CanFly)
             {
                 string altitudeText = unit.FlightAltitude > 0
-                    ? $"Airborne, {unit.FlightAltitude:0.#} units ({unit.FlightAltitude * 2:0.#}m) above the ground"
+                    ? $"{BaseUnit.FlightLevelName(unit.FlightLevel)} - {unit.FlightAltitude * 2:0.#}m above the ground"
                     : "Grounded";
                 lines.Add(new RichLine().Add("Flight: ", RichColors.Muted).Add(altitudeText));
             }

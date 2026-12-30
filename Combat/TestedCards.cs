@@ -92,6 +92,9 @@ namespace SagesOfOzvaram.Combat
             "Mireback Slogger",
             "Lanternmoth Cinderwing",
             "Brambleboar",
+            "Gloamraven Ossuary",
+            "Siltfin Mawpike",
+            "Rootmoss Stonegloom",
         };
     }
 }

@@ -94,10 +94,10 @@ namespace SagesOfOzvaram.Combat
         public static readonly SummonCard RootmossStonegloom = new SummonCard(
             "Rootmoss Stonegloom",
             manaCost: 9,
-            unitType: "Beast",
-            description: "A moss-veiled guardian grown from ancient petrified roots and old stone, slow but impossible to move once it locks in.",
-            attack: 9, intelligence: 3, defense: 12, resistance: 7, accuracy: 6, evasion: 3, speed: 3,
-            minDamage: 5, maxDamage: 13, hp: 30,
+            unitType: "Golem",
+            description: "A moss-veiled golem grown from ancient petrified roots and old stone: painfully slow and terribly hard to bring down. It crushes whatever stands beside it and hurls boulders at whatever doesn't.",
+            attack: 9, intelligence: 3, defense: 16, resistance: 14, accuracy: 6, evasion: 2, speed: 1,
+            minDamage: 8, maxDamage: 16, hp: 45,
             artAssetPath: "imgs/Cards/Summons/GenericSummon_CardArt");
 
         private static readonly List<SummonCard> AllCards = new List<SummonCard>

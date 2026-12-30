@@ -78,6 +78,9 @@ namespace SagesOfOzvaram.Maps
         /// <summary>Wired to Game1.DevAggroCommand - receives every argument after "aggro" ([] = list units and their aggro, ["3", "1", "15"] = unit 3's aggro toward unit 1 becomes 15) and returns the output lines.</summary>
         public Func<string[], List<string>> AggroCallback { get; set; }
 
+        /// <summary>Set by Game1 - "debug &lt;CategoryID&gt; &lt;ScenarioID&gt;" starts a preset Debug match (see Game1.DebugScenarios.cs). Works from the Start Menu.</summary>
+        public Func<string[], List<string>> DebugCallback { get; set; }
+
         public DevConsole(Map map, AssetRegistry assetRegistry)
         {
             _map = map;
@@ -158,6 +161,13 @@ namespace SagesOfOzvaram.Maps
                             AddOutput("Error: aggro command not connected to the console.");
                         else
                             foreach (var line in AggroCallback(parts.Skip(1).ToArray()))
+                                AddOutput(line);
+                        break;
+                    case "debug":
+                        if (DebugCallback == null)
+                            AddOutput("Error: debug command not connected to the console.");
+                        else
+                            foreach (var line in DebugCallback(parts.Skip(1).ToArray()))
                                 AddOutput(line);
                         break;
                     case "afflict":
@@ -742,6 +752,7 @@ namespace SagesOfOzvaram.Maps
             AddOutput("list cards <ClassID> - list only that class's own cards, Generic excluded (0=Generic, 1=Sorcerer, 2=Warrior, 3=Cleric, 4=Hunter)");
             AddOutput("add card <CardID> - add a spell/summon card (by integer ID) to the player's hand for testing");
             AddOutput("summon <UnitID> <TeamID> - spawn a summon creature directly onto a clicked tile, bypassing AP/MP/hand entirely. TeamID: 0=Neutral, 1=Sorcerer, 2=Warrior, 3=Cleric, 4=Hunter");
+            AddOutput("debug <CategoryID> <ScenarioID> - start a preset Debug match with standard AP/MP (works from the Start Menu). 'debug' alone lists them. 01 01 = Gloamraven Ossuary vs Sorcerer, 01 02 = Rootmoss Stonegloom vs Sorcerer");
             AddOutput("test mode - enter Test Mode: 6x6 grass map, all 4 classes spawned, unlimited AP/MP, deck has every card (Untested first) - pre-release dev tooling, currently the default on launch");
             AddOutput("original mode - switch back to the normal 20x15 procedural map, character select, and standard decks/AP/MP");
             AddOutput("weather - show the current weather");

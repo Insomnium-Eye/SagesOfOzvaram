@@ -679,7 +679,8 @@ namespace SagesOfOzvaram
             _console = new DevConsole(_map, _assetRegistry);
             _console.AddCardCallback = AddCardToHandCommand;
             _console.ListCardsCallback = ListCardsCommand;
-            _console.TestModeCallback = EnterTestMode;
+            _console.TestModeCallback = () => EnterTestMode();
+            _console.DebugCallback = DevDebugCommand;
             _console.OriginalModeCallback = EnterOriginalMode;
             _console.OpenWorldModeCallback = EnterOpenWorldMode;
             _console.SummonCallback = DevSummonCommand;
@@ -832,9 +833,10 @@ namespace SagesOfOzvaram
         /// ones first" deck. Re-entering Test Mode (e.g. after a relaunch, once more cards have
         /// been marked tested in Combat.TestedCards) resets everything fresh again.
         /// </summary>
-        private string EnterTestMode()
+        private string EnterTestMode(DebugScenario scenario = null)
         {
             RememberMatchMode(MatchMode.Debug);
+            _activeDebugScenario = scenario;
             GameLogger.ResetForNewMatch();
             _hasLoggedAnyUnitTurn = false;
 
@@ -846,24 +848,35 @@ namespace SagesOfOzvaram
             _console.SetMap(_map);
 
             _units.Clear();
-            SpawnUnits();
-            foreach (var unit in _units)
-                unit.LoadContent(Content, GraphicsDevice);
-            AssignDebugTeams();
-
-            // Every caster starts at Level 20 in Debug, so high-cost cards (Level >= MP cost
-            // to cast - e.g. Fireball) can be tested right away. Before the AP/MP override below.
-            const int debugStartLevel = 20;
-            foreach (var unit in _units)
-                unit.SetLevel(debugStartLevel);
-
-            const int unlimited = 999;
-            foreach (var unit in _units)
+            if (scenario != null)
             {
-                unit.MaxAP = unlimited;
-                unit.CurrentAP = unlimited;
-                unit.MaxMP = unlimited;
-                unit.CurrentMP = unlimited;
+                // A preset scenario (see Game1.DebugScenarios.cs): its own units and teams, and
+                // standard AP/MP/level - no Level 20 / unlimited overrides.
+                scenario.Spawn(this);
+                foreach (var unit in _units)
+                    unit.LoadContent(Content, GraphicsDevice);
+            }
+            else
+            {
+                SpawnUnits();
+                foreach (var unit in _units)
+                    unit.LoadContent(Content, GraphicsDevice);
+                AssignDebugTeams();
+
+                // Every caster starts at Level 20 in Debug, so high-cost cards (Level >= MP cost
+                // to cast - e.g. Fireball) can be tested right away. Before the AP/MP override below.
+                const int debugStartLevel = 20;
+                foreach (var unit in _units)
+                    unit.SetLevel(debugStartLevel);
+
+                const int unlimited = 999;
+                foreach (var unit in _units)
+                {
+                    unit.MaxAP = unlimited;
+                    unit.CurrentAP = unlimited;
+                    unit.MaxMP = unlimited;
+                    unit.CurrentMP = unlimited;
+                }
             }
 
             _testModeActive = true;
@@ -954,6 +967,9 @@ namespace SagesOfOzvaram
 
             var playerDeck = _classDecks[_playerUnit.Class];
             int untestedCount = playerDeck.Count(c => !IsCardTested(c));
+            if (scenario != null)
+                return $"Debug scenario {scenario.Category:00} {scenario.Id:00} - {scenario.Name}: "
+                    + string.Join(" vs ", _units.Select(u => $"{u.Name} ({u.MaxAP} AP, {u.MaxMP} MP)")) + ". Standard AP/MP.";
             return $"Test Mode active - 6x6 grass map, {_units.Count} classes spawned, every unit player-controlled on its own turn (starting with {_playerUnit.Name}). "
                 + $"Deck: {playerDeck.Count} cards each ({untestedCount} untested, at the top). AP/MP effectively unlimited.";
         }
@@ -1634,7 +1650,15 @@ namespace SagesOfOzvaram
 
             if (_gameState == GameState.StartMenu)
             {
-                HandleStartMenuInput(keyboardState, mouseState);
+                // The dev console works here too, so "debug <Category> <Scenario>" can start a
+                // preset Debug match straight from the menu (see Game1.DebugScenarios.cs).
+                if (keyboardState.IsKeyDown(Keys.OemTilde) && !_previousKeyboardState.IsKeyDown(Keys.OemTilde))
+                    _consoleOpen = !_consoleOpen;
+
+                if (_consoleOpen)
+                    HandleConsoleInput(keyboardState, mouseState);
+                else
+                    HandleStartMenuInput(keyboardState, mouseState);
             }
             else if (_gameState == GameState.CharacterSelect)
             {
@@ -1670,7 +1694,7 @@ namespace SagesOfOzvaram
                         _droppedItems.Add(new DroppedItem(ConsumableCatalog.MinorMPPotion, deadBeast.Position));
                         _droppedItems.Add(new DroppedItem(ConsumableCatalog.MinorMPPotion, deadBeast.Position));
                     }
-                    else
+                    else if (!deadBeast.ExtraTypes.Contains("Golem")) // stone - no meat
                     {
                         _droppedItems.Add(new DroppedItem(ConsumableCatalog.Meat, deadBeast.Position));
                     }
@@ -3049,21 +3073,23 @@ namespace SagesOfOzvaram
             {
                 OpenReleaseTargeting();
             }
-            else if (optionId == "Ascend")
+            else if (optionId.StartsWith("Fly:") && Enum.TryParse<FlightLevel>(optionId.Substring(4), out var newLevel))
             {
-                // breaksInvisibility: false - vertical movement, same exemption Move/Guard already get.
-                _playerUnit.SpendAP(1, breaksInvisibility: false);
-                _playerUnit.FlightAltitude += 1.0;
+                // Flight levels: 1 AP per level crossed. breaksInvisibility: false - vertical
+                // movement, same exemption Move/Guard already get.
+                var oldLevel = _playerUnit.FlightLevel;
+                int cost = BaseUnit.FlightLevelChangeAPCost(oldLevel, newLevel);
+                if (cost > _playerUnit.CurrentAP)
+                {
+                    ShowCombatMessage($"Not enough AP to fly there ({cost} AP needed).");
+                    return;
+                }
+                _playerUnit.SpendAP(cost, breaksInvisibility: false);
+                _playerUnit.FlightLevel = newLevel;
                 SyncGrabbedCaptiveAltitude(_playerUnit);
-                ShowCombatMessage($"{_playerUnit.Name} ascends.");
-                _turnMenuIndex = 0;
-            }
-            else if (optionId == "Descend")
-            {
-                _playerUnit.SpendAP(1, breaksInvisibility: false);
-                _playerUnit.FlightAltitude = Math.Max(0.0, _playerUnit.FlightAltitude - 1.0);
-                SyncGrabbedCaptiveAltitude(_playerUnit);
-                ShowCombatMessage($"{_playerUnit.Name} descends.");
+                ShowCombatMessage(newLevel == FlightLevel.Grounded
+                    ? $"{_playerUnit.Name} lands."
+                    : $"{_playerUnit.Name} {(newLevel > oldLevel ? "rises" : "descends")} to {BaseUnit.FlightLevelName(newLevel)}.");
                 _turnMenuIndex = 0;
             }
             else if (optionId == "LetGo")
@@ -4159,6 +4185,7 @@ namespace SagesOfOzvaram
                 : null;
 
             var outcomes = AttackResolver.Resolve(aiUnit, primaryTarget, move, sourceWeapon, _hexGrid, _map, _units, aimDirection);
+            ApplyDiveLanding(aiUnit, move, primaryTarget);
             ApplyStrayHitsToTrees(aiUnit, move, outcomes);
             ApplyMoveTileEffects(aiUnit, move);
             SpawnAttackAnimations(aiUnit, move, outcomes);
@@ -4203,7 +4230,7 @@ namespace SagesOfOzvaram
                     // around the caster instead.
                     if (!entry.Move.RequiresTarget)
                         return distanceTiles <= Math.Max(1, entry.Move.HitsRadiusAroundSelf);
-                    return distanceTiles <= entry.Move.GetEffectiveRange(aiUnit, entry.SourceWeapon);
+                    return entry.Move.GetTargetingDistance(aiUnit, target, distanceTiles) <= entry.Move.GetEffectiveRange(aiUnit, entry.SourceWeapon);
                 })
                 .OrderByDescending(entry => entry.Move.GetDamage(aiUnit, target, entry.SourceWeapon))
                 .ToList();
@@ -4332,6 +4359,9 @@ namespace SagesOfOzvaram
         {
             int apCost = _playerUnit.GetEffectiveAPCost(move, sourceWeapon);
             string cost = $"{apCost} AP";
+            // Dive strike: the real cost depends on the target's distance and height (see AttackResolver.GetAttackAPCost).
+            if (move.DiveScaledAPCost)
+                cost = $"{apCost}-{apCost + (move.Range - 1 + (int)FlightLevel.Sky) / 2} AP";
             if (move.MPCost > 0)
                 cost += $", {move.MPCost} MP";
             if (move.RequiredAmmoType.HasValue)
@@ -6043,7 +6073,7 @@ namespace SagesOfOzvaram
             int range = move.GetEffectiveRange(_playerUnit, sourceWeapon);
             var playerTeam = GetTeamRoot(_playerUnit);
             var targets = _units.Where(u => GetTeamRoot(u) != playerTeam && u.IsAlive
-                    && _hexGrid.GetDistance(attackerHex.col, attackerHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
+                    && move.GetTargetingDistance(_playerUnit, u, _hexGrid.GetDistance(attackerHex.col, attackerHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row)) <= range)
                 .ToList();
             // Aggro lock: a fixated unit can only target the unit(s) it's fixated on.
             var forced = PlayerForcedTargets;
@@ -6772,9 +6802,8 @@ namespace SagesOfOzvaram
 
             var ossuaryHex = _hexGrid.WorldToHex(_playerUnit.Position);
             var targetHex = _hexGrid.WorldToHex(target.Position);
-            double ossuaryHeight = (_map.GetTile(ossuaryHex.col, ossuaryHex.row)?.Height ?? 0.0) + _playerUnit.FlightAltitude;
-            double targetHeight = (_map.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0) + target.FlightAltitude;
-            int apCost = Math.Max(1, (int)Math.Ceiling(Math.Abs(ossuaryHeight - targetHeight)));
+            // Flight levels: 1 AP per level between the Ossuary and its target, minimum 1.
+            int apCost = Math.Max(1, BaseUnit.FlightLevelChangeAPCost(_playerUnit.FlightLevel, target.FlightLevel));
             if (apCost > _playerUnit.CurrentAP)
             {
                 ShowCombatMessage($"{_playerUnit.Name} can't afford to grab {target.Name} from this height ({apCost} AP needed).");
@@ -6784,7 +6813,9 @@ namespace SagesOfOzvaram
 
             _playerUnit.SpendAP(apCost);
 
-            double finalAltitude = target.FlightAltitude + 1.0;
+            // Carried one level above where the target was (Grounded -> High, High -> Sky), capped at Sky.
+            var carryLevel = (FlightLevel)Math.Min((int)FlightLevel.Sky, (int)target.FlightLevel + 1);
+            double finalAltitude = BaseUnit.AltitudeOf(carryLevel);
             _playerUnit.Position = target.Position;
             _playerUnit.FlightAltitude = finalAltitude;
             target.FlightAltitude = finalAltitude;
@@ -6795,7 +6826,7 @@ namespace SagesOfOzvaram
             _playerUnit.ApplyStatusEffect(new StatusEffect { Name = "Grabbing", Type = StatusEffectType.Buff, GrabbedTarget = target, Source = _playerUnit });
             target.ApplyStatusEffect(new StatusEffect { Name = "Grabbed", Type = StatusEffectType.Affliction, GrabbedBy = _playerUnit, Source = _playerUnit });
 
-            ShowCombatMessage($"{_playerUnit.Name} swoops down and grabs {target.Name}, carrying it {finalAltitude:0.#} units ({finalAltitude * 2:0.#}m) up!");
+            ShowCombatMessage($"{_playerUnit.Name} swoops down and grabs {target.Name}, carrying it up to {BaseUnit.FlightLevelName(carryLevel)}!");
             CancelAllyTarget(returnToCardMenu: false);
         }
 
@@ -7811,7 +7842,7 @@ namespace SagesOfOzvaram
 
         /// <summary>Every "Beast"-type SummonCard (the 10-card catalog minus the 2 Roachlin ones) - the pool CheckWildAnimalSpawn draws from. Computed fresh each time rather than cached, since it's cheap and automatically stays correct if the catalog ever changes.</summary>
         private List<SummonCard> GetWildBeastCards() =>
-            SummonCatalog.AllSummons.Where(c => c.UnitType == "Beast").ToList();
+            SummonCatalog.AllSummons.Where(c => c.UnitType == "Beast" || c.UnitType == "Golem").ToList();
 
         /// <summary>
         /// Subscribed to TurnSystem.UnitTurnStarted in EnterOriginalMode only (never Test Mode -
@@ -8547,7 +8578,7 @@ namespace SagesOfOzvaram
         private void ExecutePendingAttack(BaseUnit target, HexDirection? aimDirection = null)
         {
             // Height-scaled AP (Precision Strike): the real cost depends on the target picked.
-            if (target != null && _pendingMove.HeightScaledAPCost)
+            if (target != null && _pendingMove.DiveScaledAPCost)
             {
                 int realCost = AttackResolver.GetAttackAPCost(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map);
                 if (realCost > _playerUnit.CurrentAP)
@@ -8558,6 +8589,7 @@ namespace SagesOfOzvaram
             }
 
             var outcomes = AttackResolver.Resolve(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map, _units, aimDirection);
+            ApplyDiveLanding(_playerUnit, _pendingMove, target);
             ApplyStrayHitsToTrees(_playerUnit, _pendingMove, outcomes);
             ApplyMoveTileEffects(_playerUnit, _pendingMove);
             SpawnAttackAnimations(_playerUnit, _pendingMove, outcomes);
@@ -8718,6 +8750,7 @@ namespace SagesOfOzvaram
                 {
                     DamageType.Magical => new Color(170, 100, 255),
                     DamageType.Light => new Color(255, 245, 200),
+                    DamageType.Blunt => new Color(130, 120, 105), // stone (e.g. Boulder Toss)
                     _ => Color.Yellow,
                 };
 
@@ -8930,6 +8963,8 @@ namespace SagesOfOzvaram
                     terms.Add($"{calc.WeaponDamageBonus:0.#} ({calc.WeaponDamagePercent:P0} weapon)");
                 if (calc.StrBonus != 0f)
                     terms.Add($"{calc.StrBonus:0.#} (STR {calc.AttackerEffectiveStrength}/{calc.StrengthDivisor:0.#})");
+                if (calc.DefBonus != 0f)
+                    terms.Add($"{calc.DefBonus:0.#} (DEF {calc.AttackerDefense}/{calc.DefenseDivisor:0.#})");
                 if (calc.IntBonus != 0f)
                     terms.Add(calc.AggroIntPercent > 0f
                         ? $"{calc.IntBonus:0.#} (INT {calc.AttackerEffectiveIntelligence}: +{calc.AggroIntPercent:P0})"
@@ -9374,6 +9409,8 @@ namespace SagesOfOzvaram
             {
                 _spriteBatch.Begin();
                 DrawStartMenu(viewportSize);
+                if (_consoleOpen)
+                    DrawConsole();
                 _spriteBatch.End();
 
                 base.Draw(gameTime);
@@ -10599,7 +10636,7 @@ namespace SagesOfOzvaram
                 - ((_map.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0) + target.FlightAltitude);
 
             int damage = _pendingMove.GetDamage(_playerUnit, target, _pendingSourceWeapon);
-            float heightDamageMultiplier = _pendingMove.GetHeightDamageMultiplier(heightDifference);
+            float heightDamageMultiplier = _pendingMove.GetHeightDamageMultiplier(_playerUnit, target, distance);
             if (heightDamageMultiplier != 1f)
                 damage = Math.Max(1, (int)Math.Round(damage * heightDamageMultiplier));
             float hitChance = _pendingMove.Unavoidable ? 1f : _pendingMove.GetHitChance(_playerUnit, target, _pendingSourceWeapon, distance, heightDifference);
@@ -10630,9 +10667,12 @@ namespace SagesOfOzvaram
                 _pendingMove.Unavoidable ? "Hit: Unavoidable" : $"Hit: {hitChance * 100f:0}%",
                 critLine,
             };
-            if (_pendingMove.HeightScaledAPCost)
-                lines.Add($"AP: {AttackResolver.GetAttackAPCost(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map)}"
-                    + (heightDamageMultiplier != 1f ? $" (diving from {heightDifference:0.#} above: +{(heightDamageMultiplier - 1f) * 100f:0}% damage)" : ""));
+            if (_pendingMove.DiveScaledAPCost)
+            {
+                int diveCost = AttackResolver.GetAttackAPCost(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map);
+                lines.Add($"AP: {diveCost}" + (diveCost > _playerUnit.CurrentAP ? $" - NOT ENOUGH (have {_playerUnit.CurrentAP})" : "")
+                    + (heightDamageMultiplier != 1f ? $" (dive of {Move.GetDiveSteps(_playerUnit, target, distance)}: x{heightDamageMultiplier:0.##} damage)" : ""));
+            }
 
             if (_pendingMove.InflictsStatusEffect != null)
             {
