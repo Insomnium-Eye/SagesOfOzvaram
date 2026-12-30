@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "targets": {
     "net8.0": {
       "MonoGame.Content.Builder.Task/3.8.6.1": {
@@ -310,19 +310,19 @@
     ]
   },
   "packageFolders": {
-    "C:\\Users\\ebm22\\.nuget\\packages\\": {}
+    "/home/zog/.nuget/packages/": {}
   },
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "C:\\Users\\ebm22\\Desktop\\SagesOfOzvaram\\SagesOfOzvaram\\SagesOfOzvaram.csproj",
+      "projectUniqueName": "/home/zog/Desktop/Work/Games/Sages of Ozvaram/files/SagesOfOzvaram/SagesOfOzvaram.csproj",
       "projectName": "SagesOfOzvaram",
-      "projectPath": "C:\\Users\\ebm22\\Desktop\\SagesOfOzvaram\\SagesOfOzvaram\\SagesOfOzvaram.csproj",
-      "packagesPath": "C:\\Users\\ebm22\\.nuget\\packages\\",
-      "outputPath": "C:\\Users\\ebm22\\Desktop\\SagesOfOzvaram\\SagesOfOzvaram\\obj\\",
+      "projectPath": "/home/zog/Desktop/Work/Games/Sages of Ozvaram/files/SagesOfOzvaram/SagesOfOzvaram.csproj",
+      "packagesPath": "/home/zog/.nuget/packages/",
+      "outputPath": "/home/zog/Desktop/Work/Games/Sages of Ozvaram/files/SagesOfOzvaram/obj/",
       "projectStyle": "PackageReference",
       "configFilePaths": [
-        "C:\\Users\\ebm22\\AppData\\Roaming\\NuGet\\NuGet.Config"
+        "/home/zog/.nuget/NuGet/NuGet.Config"
       ],
       "originalTargetFrameworks": [
         "net8.0"
@@ -332,6 +332,7 @@
       },
       "frameworks": {
         "net8.0": {
+          "framework": "net8.0",
           "targetAlias": "net8.0",
           "projectReferences": {}
         }
@@ -345,10 +346,12 @@
         "enableAudit": "true",
         "auditLevel": "low",
         "auditMode": "direct"
-      }
+      },
+      "SdkAnalysisLevel": "10.0.400"
     },
     "frameworks": {
       "net8.0": {
+        "framework": "net8.0",
         "targetAlias": "net8.0",
         "dependencies": {
           "MonoGame.Content.Builder.Task": {
@@ -371,12 +374,26 @@
         ],
         "assetTargetFallback": true,
         "warn": true,
+        "downloadDependencies": [
+          {
+            "name": "Microsoft.AspNetCore.App.Ref",
+            "version": "[8.0.34, 8.0.34]"
+          },
+          {
+            "name": "Microsoft.NETCore.App.Host.linux-x64",
+            "version": "[8.0.34, 8.0.34]"
+          },
+          {
+            "name": "Microsoft.NETCore.App.Ref",
+            "version": "[8.0.34, 8.0.34]"
+          }
+        ],
         "frameworkReferences": {
           "Microsoft.NETCore.App": {
             "privateAssets": "all"
           }
         },
-        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\8.0.425/PortableRuntimeIdentifierGraph.json"
+        "runtimeIdentifierGraphPath": "/home/zog/.dotnet/sdk/10.0.405/PortableRuntimeIdentifierGraph.json"
       }
     }
   }

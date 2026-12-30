@@ -681,6 +681,9 @@ namespace SagesOfOzvaram.Units
         /// </summary>
         public BaseUnit TeamLeader { get; set; }
 
+        /// <summary>Display name for the team this unit leads (only read off a TeamRoot - see Game1.TurnBanner.cs). Null = "&lt;Name&gt;'s Team".</summary>
+        public string TeamName { get; set; }
+
         /// <summary>The unit that stands for this unit's whole team: its Owner (if a summon), then that unit's TeamLeader if it has one. Two units are allies iff their TeamRoots match.</summary>
         public BaseUnit TeamRoot
         {

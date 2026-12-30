@@ -62,24 +62,18 @@ namespace SagesOfOzvaram.Combat
 
             // Grab (the Gloamraven Ossuary's signature ability, on request - "architecturally
             // similar to... Pinning, but standalone"): the GRABBER's own side - its turn menu
-            // collapses to just Ascend/Move/Let Go while it's holding a captive (no Descend - it
-            // has to go up for damage; no Attack - talons are full). Mirrors Pinning's own
-            // early-return shape above, just under a different status name.
+            // collapses to just Ascend/Descend/Let Go while it's holding a captive (on request -
+            // no Attack, Abilities or Move; talons are full). Descend only while actually
+            // airborne. Mirrors Pinning's own early-return shape above, just under a different
+            // status name.
             var grabbing = unit.StatusEffects.FirstOrDefault(e => e.Name == "Grabbing" && e.GrabbedTarget != null && e.GrabbedTarget.IsAlive);
             if (grabbing != null)
             {
                 var grabOptions = new List<TurnMenuOption>();
                 if (unit.CurrentAP >= 1)
                     grabOptions.Add(new TurnMenuOption { Id = "Ascend", Label = "Ascend" });
-                if (unit.Speed > 1 && unit.CurrentAP > 0 && !unit.StatusEffects.Any(e => e.PreventsMovement))
-                {
-                    var start = grid.WorldToHex(unit.Position);
-                    var occupied = allUnits.Where(u => u != unit).Select(u => grid.WorldToHex(u.Position)).ToHashSet();
-                    bool canMove = grid.GetNeighbors(start.col, start.row)
-                        .Any(hex => Pathfinder.IsPassable(grid, map, hex.col, hex.row, occupied));
-                    if (canMove)
-                        grabOptions.Add(new TurnMenuOption { Id = "Move", Label = "Move" });
-                }
+                if (unit.CurrentAP >= 1 && unit.FlightAltitude > 0)
+                    grabOptions.Add(new TurnMenuOption { Id = "Descend", Label = "Descend" });
                 grabOptions.Add(new TurnMenuOption { Id = "LetGo", Label = "Let Go" });
                 return grabOptions;
             }

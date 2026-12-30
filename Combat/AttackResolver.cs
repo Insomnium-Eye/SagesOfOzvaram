@@ -116,7 +116,7 @@ namespace SagesOfOzvaram.Combat
             Weapon sourceWeapon, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, HexDirection? aimDirection = null,
             (int col, int row)? pathStartHex = null, bool isCounterAttack = false)
         {
-            attacker.SpendAP(attacker.GetEffectiveAPCost(move, sourceWeapon));
+            attacker.SpendAP(GetAttackAPCost(attacker, primaryTarget, move, sourceWeapon, grid, map));
             attacker.CurrentMP = Math.Max(0, attacker.CurrentMP - move.MPCost);
 
             // Callers should already have confirmed there's enough ammo before getting here
@@ -499,6 +499,25 @@ namespace SagesOfOzvaram.Combat
         /// <summary>How far away a ranged attacker can still be and have Counter Stance leap to meet it, on request: "If taking damage from a RANGED attack within 4 tiles, the warrior leaps towards the attacker."</summary>
         private const int CounterStanceLeapRange = 4;
 
+        /// <summary>Attacker height minus target height (each = its tile's Height + FlightAltitude) - positive when the attacker is above.</summary>
+        public static double GetHeightDifference(BaseUnit attacker, BaseUnit target, HexGrid grid, Map map)
+        {
+            var a = grid.WorldToHex(attacker.Position);
+            var t = grid.WorldToHex(target.Position);
+            return ((map?.GetTile(a.col, a.row)?.Height ?? 0.0) + attacker.FlightAltitude)
+                 - ((map?.GetTile(t.col, t.row)?.Height ?? 0.0) + target.FlightAltitude);
+        }
+
+        /// <summary>The AP `move` really costs against `target`: GetEffectiveAPCost, raised to ceil(|height difference|) for a HeightScaledAPCost move (Precision Strike) when there's a specific target.</summary>
+        public static int GetAttackAPCost(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon, HexGrid grid, Map map)
+        {
+            int baseCost = attacker.GetEffectiveAPCost(move, sourceWeapon);
+            if (!move.HeightScaledAPCost || target == null)
+                return baseCost;
+            int heightCost = (int)Math.Ceiling(Math.Abs(GetHeightDifference(attacker, target, grid, map)) - 1e-9);
+            return Math.Max(baseCost, heightCost);
+        }
+
         private static AttackOutcome ResolveAgainst(BaseUnit attacker, BaseUnit target, Move move, Weapon sourceWeapon,
             HexGrid grid, Map map, IList<BaseUnit> allUnits, float damageMultiplier = 1f, bool unavoidable = false,
             float? statusChanceOverride = null, KnockbackOverride knockback = null, bool isCounterAttack = false)
@@ -533,6 +552,8 @@ namespace SagesOfOzvaram.Combat
                 return outcome; // out of height reach - a hard miss, nothing else happens
             }
             double heightDifference = attackerHeight - targetHeight;
+            // Dive damage (Precision Strike): scales with how far above the target the attacker is.
+            damageMultiplier *= move.GetHeightDamageMultiplier(heightDifference);
 
             // Vital Shot, on request: the attacker's NEXT attack (the first ResolveAgainst call
             // this matches) is a guaranteed hit AND a guaranteed crit, ignoring the move's own

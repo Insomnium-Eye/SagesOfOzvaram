@@ -561,6 +561,26 @@ namespace SagesOfOzvaram.Combat
         public double ResolvedHeightReachAbove => HeightReachAboveSelf ?? Range;
         /// <summary>Resolved HeightReachBelowSelf, defaulting to Range when not explicitly overridden.</summary>
         public double ResolvedHeightReachBelow => HeightReachBelowSelf ?? Range;
+
+        /// <summary>
+        /// Height-scaled AP cost, on request (Precision Strike - "height difference AP cost
+        /// should be taken into consideration"): the move costs max(its own AP cost,
+        /// ceil(|attacker height - target height|)) against a specific target - the same rule
+        /// Grab already uses (Game1.ExecuteGrab). See AttackResolver.GetAttackAPCost.
+        /// </summary>
+        public bool HeightScaledAPCost { get; init; }
+
+        /// <summary>
+        /// Dive damage, on request (Precision Strike - "the higher the Ossuary, the higher the
+        /// damage"): +this fraction of the hit's damage per height unit the attacker is ABOVE
+        /// its target (0.25 = +25% per unit). No bonus at equal height or below. See
+        /// GetHeightDamageMultiplier / AttackResolver.ResolveAgainst.
+        /// </summary>
+        public float DamagePercentPerHeightAbove { get; init; }
+
+        /// <summary>Damage multiplier from DamagePercentPerHeightAbove for a given attacker-minus-target height difference - 1 when the move has no dive bonus or the attacker isn't above.</summary>
+        public float GetHeightDamageMultiplier(double heightDifference) =>
+            DamagePercentPerHeightAbove > 0f && heightDifference > 0 ? 1f + DamagePercentPerHeightAbove * (float)heightDifference : 1f;
         public DamageType DamageType { get; }         // which stat (DEF/RES) mitigates this hit
         public AttackAnimationType AnimationType { get; } // Slash (default - melee swing near the target) or Shooting (projectile from attacker to target) - see Game1's attack-animation spawning
 
@@ -846,7 +866,9 @@ namespace SagesOfOzvaram.Combat
               GrantsMovementImpairmentImmunity = GrantsMovementImpairmentImmunity, WeaponAttackMultiplier = WeaponAttackMultiplier,
               AreaAggroGeneration = AreaAggroGeneration, LastStandMaxDefResBonus = LastStandMaxDefResBonus,
               ShieldWallAuraRadius = ShieldWallAuraRadius, ShieldWallReductionPercent = ShieldWallReductionPercent,
-              HitsPathRadius = HitsPathRadius, ExecutesBelowHPPercent = ExecutesBelowHPPercent, ChargesCaster = ChargesCaster };
+              HitsPathRadius = HitsPathRadius, ExecutesBelowHPPercent = ExecutesBelowHPPercent, ChargesCaster = ChargesCaster,
+              HeightReachAboveSelf = HeightReachAboveSelf, HeightReachBelowSelf = HeightReachBelowSelf,
+              HeightScaledAPCost = HeightScaledAPCost, DamagePercentPerHeightAbove = DamagePercentPerHeightAbove };
         }
 
         /// <summary>

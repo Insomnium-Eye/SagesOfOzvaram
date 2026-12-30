@@ -14,7 +14,7 @@ namespace SagesOfOzvaram.Units.Summons
             ExtraTypes.Add("Beast"); // animal - no item Actions (Pick Up)
             Diet = Diet.Carnivore;
             AngerRange = 3;
-            SpriteAssetPath = "imgs/sprites/units/Pawn_Sprite_1"; // placeholder - no unique art yet
+            SpriteAssetPath = "imgs/sprites/units/Beasts/GloamravenOssuary/GloamravenOssuary_Sprite_1"; // AI placeholder art (crow), watermarked
             Strength = 7;      // "Attack" on the card - Precision Strike now scales 1:1 with this (on request)
             Intelligence = 6;
             Defense = 5;

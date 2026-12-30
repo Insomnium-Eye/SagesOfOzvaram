@@ -381,6 +381,8 @@ namespace SagesOfOzvaram
         private List<Move> _abilitiesMenuAbilities = new List<Move>();
         private int _abilitiesMenuIndex = 0;
         private bool _abilitiesMenuActive = false;
+        /// <summary>True while ally-targeting was opened from the Abilities menu (Grab, a summon's targeted heal) - E returns there instead of to the Cards menu.</summary>
+        private bool _allyTargetFromAbilities = false;
 
         // Summon Portal ability targeting (see AbilityCatalog.SummonPortal/CastSummonPortal) -
         // deliberately its own flag/tile-set rather than reusing _portalPlacementModeActive
@@ -3052,6 +3054,7 @@ namespace SagesOfOzvaram
                 // breaksInvisibility: false - vertical movement, same exemption Move/Guard already get.
                 _playerUnit.SpendAP(1, breaksInvisibility: false);
                 _playerUnit.FlightAltitude += 1.0;
+                SyncGrabbedCaptiveAltitude(_playerUnit);
                 ShowCombatMessage($"{_playerUnit.Name} ascends.");
                 _turnMenuIndex = 0;
             }
@@ -3059,6 +3062,7 @@ namespace SagesOfOzvaram
             {
                 _playerUnit.SpendAP(1, breaksInvisibility: false);
                 _playerUnit.FlightAltitude = Math.Max(0.0, _playerUnit.FlightAltitude - 1.0);
+                SyncGrabbedCaptiveAltitude(_playerUnit);
                 ShowCombatMessage($"{_playerUnit.Name} descends.");
                 _turnMenuIndex = 0;
             }
@@ -4187,7 +4191,9 @@ namespace SagesOfOzvaram
                     if (entry.Move.IsLeap)
                         return false;
 
-                    int apCost = aiUnit.GetEffectiveAPCost(entry.Move, entry.SourceWeapon);
+                    int apCost = entry.Move.RequiresTarget
+                        ? AttackResolver.GetAttackAPCost(aiUnit, target, entry.Move, entry.SourceWeapon, _hexGrid, _map)
+                        : aiUnit.GetEffectiveAPCost(entry.Move, entry.SourceWeapon);
                     if (apCost > aiUnit.CurrentAP || entry.Move.MPCost > aiUnit.CurrentMP)
                         return false;
                     if (entry.Move.RequiredAmmoType.HasValue && aiUnit.GetAmmo(entry.Move.RequiredAmmoType.Value) < 1)
@@ -6558,7 +6564,15 @@ namespace SagesOfOzvaram
         {
             if (keyboardState.IsKeyDown(Keys.E) && !_previousKeyboardState.IsKeyDown(Keys.E))
             {
-                CancelAllyTarget();
+                if (_allyTargetFromAbilities)
+                {
+                    // Started from the Abilities menu (a summon's Grab/heal) - back there, not to a Cards menu it doesn't have.
+                    CancelAllyTarget(returnToCardMenu: false);
+                    _turnMenuActive = false;
+                    _abilitiesMenuActive = true;
+                }
+                else
+                    CancelAllyTarget();
                 return;
             }
 
@@ -6627,6 +6641,8 @@ namespace SagesOfOzvaram
             _pendingMove = move;
             _pendingSpellCard = card;
             _cardMenuActive = false;
+            _allyTargetFromAbilities = _abilitiesMenuActive;
+            _abilitiesMenuActive = false;
             _allyTargetModeActive = true;
         }
 
@@ -6728,6 +6744,11 @@ namespace SagesOfOzvaram
 
             _pendingMove = ability;
             _pendingSpellCard = null;
+            // Close the Abilities menu while targeting (it used to stay open on top, hiding the
+            // highlights and swallowing input after the grab - showing "Grab" again instead of
+            // the grabbing menu). E returns to it - see HandleAllyTargetInput.
+            _allyTargetFromAbilities = true;
+            _abilitiesMenuActive = false;
             _allyTargetModeActive = true;
         }
 
@@ -6824,6 +6845,14 @@ namespace SagesOfOzvaram
         /// roll opportunity.
         /// </summary>
         private const float GrabPassiveDropChance = 0.20f;
+
+        /// <summary>A grabbed captive is carried at its grabber's own altitude - called after every Ascend/Descend so a later drop's fall damage uses the real height.</summary>
+        private static void SyncGrabbedCaptiveAltitude(BaseUnit grabber)
+        {
+            var grabbing = grabber.StatusEffects.FirstOrDefault(e => e.Name == "Grabbing" && e.GrabbedTarget != null && e.GrabbedTarget.IsAlive);
+            if (grabbing != null)
+                grabbing.GrabbedTarget.FlightAltitude = grabber.FlightAltitude;
+        }
 
         private void ApplyGrabPassiveDrop(BaseUnit unitWhoseTurnStarted)
         {
@@ -7279,6 +7308,7 @@ namespace SagesOfOzvaram
 
         private void CancelAllyTarget(bool returnToCardMenu = true)
         {
+            _allyTargetFromAbilities = false;
             _allyTargetModeActive = false;
             _skillShotModeActive = false;
             _enchantModeActive = false;
@@ -8516,6 +8546,17 @@ namespace SagesOfOzvaram
         /// </summary>
         private void ExecutePendingAttack(BaseUnit target, HexDirection? aimDirection = null)
         {
+            // Height-scaled AP (Precision Strike): the real cost depends on the target picked.
+            if (target != null && _pendingMove.HeightScaledAPCost)
+            {
+                int realCost = AttackResolver.GetAttackAPCost(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map);
+                if (realCost > _playerUnit.CurrentAP)
+                {
+                    ShowCombatMessage($"{_playerUnit.Name} can't afford to dive at {target.Name} from this height ({realCost} AP needed).");
+                    return; // stay in targeting - pick another target or cancel
+                }
+            }
+
             var outcomes = AttackResolver.Resolve(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map, _units, aimDirection);
             ApplyStrayHitsToTrees(_playerUnit, _pendingMove, outcomes);
             ApplyMoveTileEffects(_playerUnit, _pendingMove);
@@ -10061,6 +10102,8 @@ namespace SagesOfOzvaram
                     _spriteBatch.DrawString(_font, $"MP: {_playerUnit.CurrentMP}/{_playerUnit.MaxMP}", new Vector2(16, 64), Color.White);
                 }
 
+                DrawTurnBanner(viewportSize);
+
                 if (_turnSystem.ShowingTurnAnnouncement)
                     DrawTurnAnnouncement(viewportSize);
 
@@ -10556,6 +10599,9 @@ namespace SagesOfOzvaram
                 - ((_map.GetTile(targetHex.col, targetHex.row)?.Height ?? 0.0) + target.FlightAltitude);
 
             int damage = _pendingMove.GetDamage(_playerUnit, target, _pendingSourceWeapon);
+            float heightDamageMultiplier = _pendingMove.GetHeightDamageMultiplier(heightDifference);
+            if (heightDamageMultiplier != 1f)
+                damage = Math.Max(1, (int)Math.Round(damage * heightDamageMultiplier));
             float hitChance = _pendingMove.Unavoidable ? 1f : _pendingMove.GetHitChance(_playerUnit, target, _pendingSourceWeapon, distance, heightDifference);
 
             bool isBackstab = Move.IsBackstab(_hexGrid, _playerUnit, target);
@@ -10584,6 +10630,9 @@ namespace SagesOfOzvaram
                 _pendingMove.Unavoidable ? "Hit: Unavoidable" : $"Hit: {hitChance * 100f:0}%",
                 critLine,
             };
+            if (_pendingMove.HeightScaledAPCost)
+                lines.Add($"AP: {AttackResolver.GetAttackAPCost(_playerUnit, target, _pendingMove, _pendingSourceWeapon, _hexGrid, _map)}"
+                    + (heightDamageMultiplier != 1f ? $" (diving from {heightDifference:0.#} above: +{(heightDamageMultiplier - 1f) * 100f:0}% damage)" : ""));
 
             if (_pendingMove.InflictsStatusEffect != null)
             {
@@ -12042,7 +12091,7 @@ namespace SagesOfOzvaram
 
             string text = $"Turn {_turnSystem.CurrentTurn} - Go!";
             Vector2 textSize = _font.MeasureString(text);
-            Vector2 textPos = new Vector2((viewportSize.X - textSize.X) / 2f, 60f);
+            Vector2 textPos = new Vector2((viewportSize.X - textSize.X) / 2f, 84f); // below the turn banner (Game1.TurnBanner.cs)
 
             var boxRect = new Rectangle((int)(textPos.X - 20), (int)(textPos.Y - 10),
                                         (int)(textSize.X + 40), (int)(textSize.Y + 20));
