@@ -840,8 +840,9 @@ namespace SagesOfOzvaram
             GameLogger.ResetForNewMatch();
             _hasLoggedAnyUnitTurn = false;
 
-            _hexGrid = new HexGrid(6, 6, tileSize: 32f);
-            _map = new Map(6, 6);
+            int mapWidth = scenario?.MapWidth ?? 6, mapHeight = scenario?.MapHeight ?? 6;
+            _hexGrid = new HexGrid(mapWidth, mapHeight, tileSize: 32f);
+            _map = new Map(mapWidth, mapHeight);
             // A small dirt patch so Mud (rain on dirt - see WeatherSystem) is testable here.
             foreach (var (dirtCol, dirtRow) in new[] { (0, 4), (0, 5), (1, 5) })
                 _map.GetTile(dirtCol, dirtRow).Type = "dirt";
@@ -898,6 +899,8 @@ namespace SagesOfOzvaram
 
             _playerUnit = _units[0];
             _playerHero = _playerUnit; // unused while _testModeActive (that branch always wins first - see Update), kept in sync anyway
+            _debugPlayerTeam = GetTeamRoot(_playerUnit);
+            scenario?.AfterSetup?.Invoke(this); // e.g. hand a Cleric its heal card, wound a unit
             EnsurePlayerHandInitialized();
 
             _turnSystem = new TurnSystem(_units);
@@ -926,7 +929,7 @@ namespace SagesOfOzvaram
             // dev console's "weather 01 all" to make it rain on demand.
             _lastWeatherTickTurn = _turnSystem.CurrentTurn;
             ResetCombatMessageCount(_turnSystem.CurrentUnit);
-            _renderer.CameraPosition = _hexGrid.HexToWorld(3, 3);
+            _renderer.CameraPosition = _hexGrid.HexToWorld(mapWidth / 2, mapHeight / 2);
 
             // Reset every input-mode flag - whatever was on screen before "test mode" was typed
             // (a targeting mode, an open menu, ...) no longer refers to anything valid.
@@ -1883,7 +1886,7 @@ namespace SagesOfOzvaram
                             // sub-mode the previous unit's turn left open (it shouldn't have left
                             // one, but this is dev tooling - better safe) so the new unit starts
                             // clean and its turn menu auto-opens via the normal path below.
-                            if (_testModeActive && _turnSystem.CurrentUnit != _playerUnit)
+                            if (_testModeActive && _turnSystem.CurrentUnit != _playerUnit && !IsDebugAiUnit(_turnSystem.CurrentUnit))
                             {
                                 _playerUnit = _turnSystem.CurrentUnit;
                                 EnsurePlayerHandInitialized();
@@ -3992,7 +3995,7 @@ namespace SagesOfOzvaram
             // never getting a turn - the opposite of a safe card-testing sandbox. Movement-only
             // removal assumed units wouldn't already be in range of each other, which doesn't
             // hold on a map this small.
-            if (_testModeActive)
+            if (_testModeActive && !IsDebugAiUnit(aiUnit))
                 return;
 
             // Restricted (Stunned, Deep Sleep, Meditating, ...): always attempt that effect's own
@@ -4087,8 +4090,6 @@ namespace SagesOfOzvaram
             if (TryRunForcedAggroTurn(summon))
                 return;
 
-            int maxAggro = potentialEnemies.Max(e => summon.GetAggro(e));
-
             // An owned summon on NeutralAggressionBased, OR an ownerless Wild creature that
             // isn't actively Hostile (Neutral and Friendly both stand down the same way here -
             // the distinction between them only matters for Tame Beast eligibility, not combat
@@ -4098,18 +4099,18 @@ namespace SagesOfOzvaram
                 || (summon.Owner == null && summon.Disposition != Disposition.Hostile);
             if (actsNeutral) // a forced target (10+ aggro, visible) was already handled above
             {
+                // Global behavior 2 (Game1.AI.cs): even a neutral creature heals a badly hurt ally.
+                // It never goes for kills (behavior 1 is hostile-only).
+                if (TryAiHealAlly(summon))
+                    return;
                 if (summon.Owner == null && summon.Factions.Contains(Faction.Wild))
                     WanderUnit(summon);
                 return; // nothing has provoked it yet - stays put/wanders, true to "neutral"
             }
 
-            var target = PickAggroTarget(summon, potentialEnemies, maxAggro);
-
-            if (TryAiAttack(summon, target))
-                return;
-
-            MoveAiUnitToward(summon, target);
-            TryAiAttack(summon, target);
+            // Hostile: the global AI behaviors (lethal strike, heal, wander when nothing's in
+            // sight) and then the usual approach/attack on the highest-aggro visible hostile.
+            RunAiActionLoop(summon);
         }
 
         /// <summary>
@@ -4175,27 +4176,8 @@ namespace SagesOfOzvaram
             if (candidates.Count == 0)
                 return false;
 
-            var aiHex = _hexGrid.WorldToHex(aiUnit.Position);
-            var targetHex = _hexGrid.WorldToHex(target.Position);
             var (move, sourceWeapon) = candidates[0];
-
-            BaseUnit primaryTarget = move.HitsCone || !move.RequiresTarget ? null : target;
-            HexDirection? aimDirection = move.HitsCone
-                ? _hexGrid.GetDirectionTo(aiHex.col, aiHex.row, targetHex.col, targetHex.row)
-                : null;
-
-            var outcomes = AttackResolver.Resolve(aiUnit, primaryTarget, move, sourceWeapon, _hexGrid, _map, _units, aimDirection);
-            ApplyDiveLanding(aiUnit, move, primaryTarget);
-            ApplyStrayHitsToTrees(aiUnit, move, outcomes);
-            ApplyMoveTileEffects(aiUnit, move);
-            SpawnAttackAnimations(aiUnit, move, outcomes);
-            StartKnockbackTosses(outcomes);
-            ShowCombatMessage(BuildCombatLogMessage(aiUnit, move, outcomes), BuildDamageCalcLines(move, outcomes));
-            ApplyGrantedCards(aiUnit, outcomes);
-            ShowCounterAttacks(outcomes);
-            ApplyDisarms(outcomes);
-            ApplyFireIgnitions(outcomes);
-            ApplyBrambleDestruction(outcomes);
+            AiExecuteAttack(aiUnit, move, sourceWeapon, target); // Game1.AI.cs
             return true;
         }
 
@@ -4270,24 +4252,8 @@ namespace SagesOfOzvaram
 
         /// <summary>
         /// Full AI turn for an enemy hero (or any summon not on NeutralAggressionBased/
-        /// HostileTowardsEnemies, which get RunAggroDrivenSummonAI instead) - a 4-tier priority
-        /// cascade, each tier only reached if every one before it found nothing to do:
-        /// 1. Summon (TryAiSummon) - explicitly the top priority per the design request, since
-        ///    summons matter enough to the game to always take precedence when affordable/placeable.
-        /// 2. Attack whichever reachable enemy (GetReachableEnemies) holds the HIGHEST aggro
-        ///    (PickAggroTarget) - never the easiest kill or the biggest hit, aggro always wins.
-        ///    Only weapon/racial moves are considered - see GetUsableAttacks' doc comment; a
-        ///    damage-dealing SpellCard isn't part of this check yet, since wiring spell-card
-        ///    casting into AI decision-making (mana budgeting, card selection) was judged too
-        ///    large to fold safely into this same pass.
-        /// 3. Utility (TryAiUtility) - currently just a self-heal potion; see its own doc comment
-        ///    for why traps/ally-heal spells aren't included.
-        /// 4. Move toward the single highest-aggro target across EVERY potential enemy (not just
-        ///    reachable ones) and swing once more if that closed into range - same as
-        ///    RunAggroDrivenSummonAI's own move+attack fallback, just logged per the design
-        ///    request ("Moving towards 'X' target").
-        /// No-ops entirely if there's no living enemy at all (GetTeamRoot-based, so a summon's
-        /// team always matches its Owner's).
+        /// HostileTowardsEnemies, which get RunAggroDrivenSummonAI instead): the aggro lock
+        /// first, then the global AI behaviors and the older combat fallback - see Game1.AI.cs.
         /// </summary>
         private void RunHeroAI(BaseUnit aiUnit)
         {
@@ -4295,33 +4261,9 @@ namespace SagesOfOzvaram
             if (TryRunForcedAggroTurn(aiUnit))
                 return;
 
-            if (TryAiSummon(aiUnit))
-                return;
-
-            var aiTeam = GetTeamRoot(aiUnit);
-            var potentialEnemies = _units.Where(u => u.IsAlive && GetTeamRoot(u) != aiTeam).ToList();
-            if (potentialEnemies.Count == 0)
-                return;
-
-            var reachable = GetReachableEnemies(aiUnit, potentialEnemies);
-            if (reachable.Count > 0)
-            {
-                int maxAggroReachable = reachable.Max(e => aiUnit.GetAggro(e));
-                var attackTarget = PickAggroTarget(aiUnit, reachable, maxAggroReachable);
-                if (TryAiAttack(aiUnit, attackTarget))
-                    return;
-            }
-
-            if (TryAiUtility(aiUnit))
-                return;
-
-            int maxAggroOverall = potentialEnemies.Max(e => aiUnit.GetAggro(e));
-            var moveTarget = PickAggroTarget(aiUnit, potentialEnemies, maxAggroOverall);
-            _console.Log($"Moving towards '{moveTarget.Name}' target");
-            MoveAiUnitToward(aiUnit, moveTarget);
-
-            // May have closed into range this turn - take one swing if so.
-            TryAiAttack(aiUnit, moveTarget);
+            // Global AI behaviors (lethal strike, heal, buff/draw, wander) then the older combat
+            // logic - see Game1.AI.cs.
+            RunAiActionLoop(aiUnit);
         }
 
         private void CancelMovementMode()
@@ -6701,48 +6643,61 @@ namespace SagesOfOzvaram
                 return;
             }
 
-            _playerUnit.SpendAP(_playerUnit.GetEffectiveAPCost(_pendingMove, null));
-            _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - _pendingMove.MPCost);
-
-            var result = Healing.Apply(_playerUnit, target, _pendingMove);
-            ShowHealFeedback(target, result);
-            // Healing an enemy or neutral unit generates no aggro (on request) - only heals on
-            // the caster's own team (itself, its summons, its owner) draw attention.
-            if (result.Healed > 0 && GetTeamRoot(target) == GetTeamRoot(_playerUnit))
-                BroadcastAggroToHostiles(_playerUnit, 1);
-
-            if (hasBuff)
-            {
-                target.ApplyStatusEffect(new StatusEffect
-                {
-                    Name = _pendingMove.InflictsStatusEffect ?? _pendingMove.Name,
-                    Type = StatusEffectType.Buff,
-                    TurnsRemaining = _pendingMove.StatusDurationTurns,
-                    DamageTypeDealtModifiers = _pendingMove.FireDamageDealtBonusPercent > 0f
-                        ? new Dictionary<DamageType, float> { [DamageType.Fire] = _pendingMove.FireDamageDealtBonusPercent }
-                        : null,
-                    DamageTypeTakenModifiers = _pendingMove.FrostDamageTakenReductionPercent > 0f
-                        ? new Dictionary<DamageType, float> { [DamageType.Frost] = -_pendingMove.FrostDamageTakenReductionPercent }
-                        : null,
-                    // "Impossible for that target to get frozen," on a follow-up request to
-                    // cover freezing in general - blocks both Frostbite (any severity) and Ice
-                    // Nova (Frost Nova's own affliction), the only two frost-elemental
-                    // afflictions in the game.
-                    BlocksFamilies = _pendingMove.GrantsFreezeImmunity ? new[] { StatusEffect.FrostbiteFamily, StatusEffect.IceNovaName } : null,
-                    Source = _playerUnit,
-                });
-            }
-
-            string typeText = result.Type.HasValue ? $" {result.Type.Value}" : "";
-            string healClause = result.Healed > 0 ? $", restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP})" : "";
-            ShowCombatMessage(target == _playerUnit
-                ? $"{_playerUnit.Name} casts {_pendingMove.Name} on themself{healClause}."
-                : $"{_playerUnit.Name} casts {_pendingMove.Name} on {target.Name}{healClause}.");
+            ApplyTargetedHeal(_playerUnit, target, _pendingMove);
 
             if (_pendingSpellCard != null)
                 RemoveCardFromHand(_pendingSpellCard);
 
             CancelAllyTarget(returnToCardMenu: false);
+        }
+
+        /// <summary>
+        /// The heal itself, shared by the player's ExecuteTargetedHeal and the AI (Game1.AI.cs):
+        /// pays AP/MP, heals through Combat.Healing, shows the "+N" and glow, broadcasts healing
+        /// aggro (own team only), applies any buff riding on the heal (Sunflare Touch) and logs it.
+        /// Doesn't check affordability or full HP - callers do.
+        /// </summary>
+        private void ApplyTargetedHeal(BaseUnit caster, BaseUnit target, Move move)
+        {
+            bool hasBuff = move.FireDamageDealtBonusPercent > 0f || move.FrostDamageTakenReductionPercent > 0f || move.GrantsFreezeImmunity;
+
+            caster.SpendAP(caster.GetEffectiveAPCost(move, null));
+            caster.CurrentMP = Math.Max(0, caster.CurrentMP - move.MPCost);
+
+            var result = Healing.Apply(caster, target, move);
+            ShowHealFeedback(target, result);
+            // Healing an enemy or neutral unit generates no aggro (on request) - only heals on
+            // the caster's own team (itself, its summons, its owner) draw attention.
+            if (result.Healed > 0 && GetTeamRoot(target) == GetTeamRoot(caster))
+                BroadcastAggroToHostiles(caster, 1);
+
+            if (hasBuff)
+            {
+                target.ApplyStatusEffect(new StatusEffect
+                {
+                    Name = move.InflictsStatusEffect ?? move.Name,
+                    Type = StatusEffectType.Buff,
+                    TurnsRemaining = move.StatusDurationTurns,
+                    DamageTypeDealtModifiers = move.FireDamageDealtBonusPercent > 0f
+                        ? new Dictionary<DamageType, float> { [DamageType.Fire] = move.FireDamageDealtBonusPercent }
+                        : null,
+                    DamageTypeTakenModifiers = move.FrostDamageTakenReductionPercent > 0f
+                        ? new Dictionary<DamageType, float> { [DamageType.Frost] = -move.FrostDamageTakenReductionPercent }
+                        : null,
+                    // "Impossible for that target to get frozen," on a follow-up request to
+                    // cover freezing in general - blocks both Frostbite (any severity) and Ice
+                    // Nova (Frost Nova's own affliction), the only two frost-elemental
+                    // afflictions in the game.
+                    BlocksFamilies = move.GrantsFreezeImmunity ? new[] { StatusEffect.FrostbiteFamily, StatusEffect.IceNovaName } : null,
+                    Source = caster,
+                });
+            }
+
+            string typeText = result.Type.HasValue ? $" {result.Type.Value}" : "";
+            string healClause = result.Healed > 0 ? $", restoring {result.Healed}{typeText} HP ({target.HP}/{target.EffectiveMaxHP})" : "";
+            ShowCombatMessage(target == caster
+                ? $"{caster.Name} casts {move.Name} on themself{healClause}."
+                : $"{caster.Name} casts {move.Name} on {target.Name}{healClause}.");
         }
 
         /// <summary>

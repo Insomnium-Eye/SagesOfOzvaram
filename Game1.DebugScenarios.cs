@@ -17,6 +17,10 @@ namespace SagesOfOzvaram
     ///   01 Summonables - one creature vs a hero, on opposite teams.
     ///      01 Gloamraven Ossuary vs Apprentice Sorcerer
     ///      02 Rootmoss Stonegloom vs Apprentice Sorcerer
+    ///   02 AI - you control Team 1 only; every other team is run by the AI (Game1.AI.cs).
+    ///      01 Healer: wounded AI Warrior + AI Cleric holding Tez's Mercy
+    ///      02 Lethal: AI Hunter a few tiles from a 6 HP Sorcerer
+    ///      03 Idle: AI Warrior out of sight on a 16x16 map - buffs, draws, wanders
     ///
     /// To add one: add an entry to DebugScenarios below.
     /// </summary>
@@ -27,13 +31,20 @@ namespace SagesOfOzvaram
             public int Category;
             public int Id;
             public string Name;
-            /// <summary>Fills _units (positions set) and assigns teams. Runs against the fresh 6x6 map.</summary>
+            /// <summary>Fills _units (positions set) and assigns teams. Runs against the fresh map.</summary>
             public Action<Game1> Spawn;
+            /// <summary>Runs once decks/hands exist and _playerUnit is set (hand out cards, wound units...). Optional.</summary>
+            public Action<Game1> AfterSetup;
+            public int MapWidth = 6;
+            public int MapHeight = 6;
+            /// <summary>True = you control only the first spawned unit's team; every other team is AI-controlled.</summary>
+            public bool AiControlsOtherTeams;
         }
 
         private static readonly Dictionary<int, string> DebugScenarioCategories = new Dictionary<int, string>
         {
             [1] = "Summonables",
+            [2] = "AI",
         };
 
         private static readonly List<DebugScenario> DebugScenarios = new List<DebugScenario>
@@ -48,7 +59,84 @@ namespace SagesOfOzvaram
                 Category = 1, Id = 2, Name = "Rootmoss Stonegloom vs Sorcerer",
                 Spawn = g => g.SpawnHeroVsSummon(new ApprenticeSorcerer(), SummonCatalog.RootmossStonegloom),
             },
+
+            // ---- 02 AI ----
+            new DebugScenario
+            {
+                Category = 2, Id = 1, Name = "AI Healer (wounded Warrior + Cleric) vs Sorcerer",
+                MapWidth = 8, MapHeight = 8, AiControlsOtherTeams = true,
+                Spawn = g =>
+                {
+                    var sorcerer = g.PlaceDebugUnit(new ApprenticeSorcerer(), 0, 0);
+                    var warrior = g.PlaceDebugUnit(new ApprenticeWarrior(), 5, 5);
+                    var cleric = g.PlaceDebugUnit(new ApprenticeCleric(), 6, 6);
+                    cleric.TeamLeader = warrior;
+                    warrior.HP = (int)(warrior.EffectiveMaxHP * 0.4f);
+                },
+                AfterSetup = g => g.GiveDebugCard(HeroClass.Cleric, "Tez's Mercy"),
+            },
+            new DebugScenario
+            {
+                Category = 2, Id = 2, Name = "AI Lethal (Hunter vs 6 HP Sorcerer)",
+                MapWidth = 8, MapHeight = 8, AiControlsOtherTeams = true,
+                Spawn = g =>
+                {
+                    var sorcerer = g.PlaceDebugUnit(new ApprenticeSorcerer(), 1, 1);
+                    sorcerer.HP = 6;
+                    g.PlaceDebugUnit(new ApprenticeHunter(), 5, 5);
+                },
+            },
+            new DebugScenario
+            {
+                Category = 2, Id = 3, Name = "AI Idle (Warrior out of sight, 16x16)",
+                MapWidth = 16, MapHeight = 16, AiControlsOtherTeams = true,
+                Spawn = g =>
+                {
+                    g.PlaceDebugUnit(new ApprenticeSorcerer(), 0, 0);
+                    g.PlaceDebugUnit(new ApprenticeWarrior(), 14, 14);
+                },
+                AfterSetup = g =>
+                {
+                    g.GiveDebugCard(HeroClass.Warrior, "Brace");
+                    g.GiveDebugCard(HeroClass.Warrior, "Iron Will");
+                },
+            },
         };
+
+        /// <summary>The player's team in an AiControlsOtherTeams scenario (the first spawned unit's TeamRoot).</summary>
+        private BaseUnit _debugPlayerTeam;
+
+        /// <summary>Whether `unit` is AI-controlled inside a Debug match (only in an AiControlsOtherTeams scenario, for every team but the player's).</summary>
+        private bool IsDebugAiUnit(BaseUnit unit) =>
+            _testModeActive && _activeDebugScenario != null && _activeDebugScenario.AiControlsOtherTeams
+            && _debugPlayerTeam != null && GetTeamRoot(unit) != _debugPlayerTeam;
+
+        /// <summary>Put `unit` on tile (col, row) (or the nearest open tile) and add it to the match. Own team unless TeamLeader is set afterward.</summary>
+        private BaseUnit PlaceDebugUnit(BaseUnit unit, int col, int row)
+        {
+            unit.Position = FindValidSpawnPosition(col, row, new Random());
+            unit.TeamLeader = null;
+            _units.Add(unit);
+            return unit;
+        }
+
+        /// <summary>Move the named card from `heroClass`'s deck into its hand (or conjure a copy from the catalog if the deck doesn't have it).</summary>
+        private void GiveDebugCard(HeroClass heroClass, string cardName)
+        {
+            var hand = EnsureHandInitialized(heroClass);
+            object card = null;
+            if (_classDecks.TryGetValue(heroClass, out var deck) && deck != null)
+            {
+                card = deck.FirstOrDefault(c => c is SpellCard sc && sc.Name == cardName);
+                if (card != null)
+                    deck.Remove(card);
+            }
+            card ??= SpellCatalog.GetAllCards().FirstOrDefault(c => c.Name == cardName);
+            if (card != null)
+                hand.Add(card);
+            else
+                GameLogger.Log($"[debug] no card named {cardName}");
+        }
 
         /// <summary>The scenario the current Debug match was started with (null = the default 4-class Debug match). RestartMatch replays it.</summary>
         private DebugScenario _activeDebugScenario;

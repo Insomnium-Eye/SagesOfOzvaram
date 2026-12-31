@@ -1668,7 +1668,13 @@ namespace SagesOfOzvaram.Units
         /// that don't care (every one before this request) just discard it like any other
         /// previously-void method call.
         /// </summary>
-        public virtual DamageMitigationBreakdown TakeDamage(int damage, DamageType damageType = DamageType.Sharp, BaseUnit attacker = null)
+        /// <summary>
+        /// What TakeDamage would deal for `damage` of `damageType` right now - vulnerabilities,
+        /// status modifiers, DEF/RES, Marked, damage-taken reduction - without applying anything.
+        /// Shields (ShieldPoints) aren't subtracted here; they absorb afterward. Used by the AI to
+        /// judge whether a hit would be lethal.
+        /// </summary>
+        public DamageMitigationBreakdown PreviewDamageTaken(int damage, DamageType damageType)
         {
             var breakdown = new DamageMitigationBreakdown { InputDamage = damage, IsPhysical = damageType.IsPhysical() };
 
@@ -1729,6 +1735,13 @@ namespace SagesOfOzvaram.Units
             }
 
             breakdown.FinalDamage = (int)Math.Round(mitigated);
+            return breakdown;
+        }
+
+        public virtual DamageMitigationBreakdown TakeDamage(int damage, DamageType damageType = DamageType.Sharp, BaseUnit attacker = null)
+        {
+            var breakdown = PreviewDamageTaken(damage, damageType);
+            var racialMods = RaceCatalog.GetModifiers(Race);
             ApplyRawDamage(breakdown.FinalDamage);
             ReactToElementalDamage(damageType);
 
