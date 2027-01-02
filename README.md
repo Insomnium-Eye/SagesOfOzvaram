@@ -16,6 +16,7 @@ User-added items appear first, exactly as requested; everything below them is pu
 
 - [ ] **Implement proper AI behavior for:** Apprentice Sorcerer, Apprentice Warrior, Apprentice Cleric, Apprentice Hunter, Aetherfluff Beetle, Bearat, Brambleboar, Dusk Roachlin, Dusk Roachlin Priest, Gloamraven Ossuary, Lanternmoth Cinderwing, Mireback Slogger, Rootmoss Stonegloom, Siltfin Mawpike - every current unit. `RunHeroAI`'s 4-tier priority cascade (Summon > highest-aggro attack > self-heal utility > move toward highest-aggro target) is one generic placeholder shared by every enemy hero AND every non-`ControllableBySummoner` summon alike (`RunAggroDrivenSummonAI` for the aggro-driven behaviors is its own thing, but still generic, not per-unit) - nothing about it is actually tailored to a specific unit's own kit, stats, or role
 - [ ] **Discuss in depth AI logic, scenarios, and limitations**
+- [ ] **Add BOUND affliction:** prohibits the unit from doing physical attacks, drawing cards, using items, or ACTIONS
 
 #### Also detected while working in this codebase (not user-requested, surfaced here rather than left buried in their own sections)
 - [ ] AI never considers casting a Spell Card at all (attack or utility) - only weapon/racial moves factor into its attack choice, and nothing folds mana budgeting or hand/card selection into its decisions. Explicitly called out as "too large to build safely in the same pass" when the current cascade was written (see AI (Placeholder))
@@ -31,7 +32,7 @@ User-added items appear first, exactly as requested; everything below them is pu
 - [ ] Healing an ally isn't castable at all yet (Tez's Mercy, Bandage Wound's ally-targeting case, etc. are still prose-only for a non-self target) - which also means the designed "+3 aggro on the HEALER, broadcast to every enemy" rule for healing someone else has nothing to hook into yet
 - [ ] Deck depletion has no reshuffle rule - a deck simply stops producing cards once exhausted
 - [ ] `Equipment` (armor/trinkets/etc.) is reserved in `ItemCategory` but has no concrete class yet
-- [ ] No real XP/leveling curve exists (GDD §4.2's Journeyman/Expert/Master/Transcendent tiers) - `LevelUp` is still a flat +2-to-everything placeholder, only triggered by a killing blow on a Wild-faction unit (a PvP kill or a no-attacker death, e.g. a Bleed tick finishing someone off, grants nothing)
+- [x] ~~No real XP/leveling curve~~ - EXP system in (BaseUnit leveling section): slaying any enemy grants its ExpReward, per-class special stat, AP never grows. Still open: GDD §4.2's Journeyman/Expert/Master/Transcendent tiers, and no EXP for a no-attacker death (e.g. a Bleed tick)
 - [ ] Hero/Boss/Legendary/Mythical `UnitRank` MaxAP values (7/9/11/13) are unconfirmed - nobody asked for them specifically, they just extrapolate the Weak/Normal/Elite pattern, and no unit of any of those 4 ranks exists yet to validate against
 - [ ] `BleedEffect`'s Weak and Severe ranks are now numerically identical (both 5%, after Weak was raised on request) - worth a real balance pass across the whole rank table, not just Weak in isolation
 - [ ] Fog of War is rendering-only - it doesn't gate attack targeting, AI awareness, or Tame Beast candidates, so a fogged-out (invisible) enemy within weapon range is still a legal, clickable attack target

@@ -21,6 +21,10 @@ namespace SagesOfOzvaram
     ///      01 Healer: wounded AI Warrior + AI Cleric holding Tez's Mercy
     ///      02 Lethal: AI Hunter a few tiles from a 6 HP Sorcerer
     ///      03 Idle: AI Warrior out of sight on a 16x16 map - buffs, draws, wanders
+    ///      04 Squad: AI Warrior + Cleric + Hunter with support cards vs your Sorcerer
+    ///      05 Interrupt: channel your Fireball - the AI Cleric (holding Stilled Tongue) should Silence you
+    ///      06 Flee: hurt AI Hunter next to your Warrior - Camouflage, Disengage, retreat
+    ///      07 Area: AI Sorcerer with area spells vs your grouped Warrior + Hunter
     ///
     /// To add one: add an entry to DebugScenarios below.
     /// </summary>
@@ -101,6 +105,74 @@ namespace SagesOfOzvaram
                     g.GiveDebugCard(HeroClass.Warrior, "Iron Will");
                 },
             },
+            new DebugScenario
+            {
+                Category = 2, Id = 4, Name = "AI Squad (Warrior, Cleric, Hunter) vs Sorcerer",
+                MapWidth = 10, MapHeight = 10, AiControlsOtherTeams = true,
+                Spawn = g =>
+                {
+                    g.PlaceDebugUnit(new ApprenticeSorcerer(), 1, 1);
+                    var warrior = g.PlaceDebugUnit(new ApprenticeWarrior(), 5, 5);
+                    g.PlaceDebugUnit(new ApprenticeCleric(), 6, 6).TeamLeader = warrior;
+                    g.PlaceDebugUnit(new ApprenticeHunter(), 7, 5).TeamLeader = warrior;
+                },
+                AfterSetup = g =>
+                {
+                    foreach (var card in new[] { "Bodyguard", "Taunt", "Brace" })
+                        g.GiveDebugCard(HeroClass.Warrior, card);
+                    foreach (var card in new[] { "Blessing of Light", "Tez's Vigil", "Radiant Bolt", "Tez's Mercy" })
+                        g.GiveDebugCard(HeroClass.Cleric, card);
+                    foreach (var card in new[] { "Hunter's Mark", "Poison Shot", "Disengage" })
+                        g.GiveDebugCard(HeroClass.Hunter, card);
+                },
+            },
+            new DebugScenario
+            {
+                Category = 2, Id = 5, Name = "AI Interrupt (channel Fireball, AI holds Stilled Tongue)",
+                MapWidth = 8, MapHeight = 8, AiControlsOtherTeams = true,
+                Spawn = g =>
+                {
+                    g.PlaceDebugUnit(new ApprenticeSorcerer(), 1, 1).Level = 10; // Level 10 so Fireball (6 MP) passes the level gate
+                    g.PlaceDebugUnit(new ApprenticeCleric(), 3, 3);
+                },
+                AfterSetup = g =>
+                {
+                    g.GiveDebugCard(HeroClass.Sorcerer, "Fireball");
+                    g.GiveDebugCard(HeroClass.Cleric, "Stilled Tongue");
+                },
+            },
+            new DebugScenario
+            {
+                Category = 2, Id = 6, Name = "AI Flee (hurt Hunter next to your Warrior)",
+                MapWidth = 10, MapHeight = 10, AiControlsOtherTeams = true,
+                Spawn = g =>
+                {
+                    g.PlaceDebugUnit(new ApprenticeWarrior(), 3, 3);
+                    var hunter = g.PlaceDebugUnit(new ApprenticeHunter(), 4, 3);
+                    hunter.HP = (int)(hunter.EffectiveMaxHP * 0.2f);
+                },
+                AfterSetup = g =>
+                {
+                    g.GiveDebugCard(HeroClass.Hunter, "Camouflage");
+                    g.GiveDebugCard(HeroClass.Hunter, "Disengage");
+                },
+            },
+            new DebugScenario
+            {
+                Category = 2, Id = 7, Name = "AI Area (Sorcerer vs your grouped Warrior + Hunter)",
+                MapWidth = 8, MapHeight = 8, AiControlsOtherTeams = true,
+                Spawn = g =>
+                {
+                    var warrior = g.PlaceDebugUnit(new ApprenticeWarrior(), 2, 2);
+                    g.PlaceDebugUnit(new ApprenticeHunter(), 2, 3).TeamLeader = warrior;
+                    g.PlaceDebugUnit(new ApprenticeSorcerer(), 5, 3);
+                },
+                AfterSetup = g =>
+                {
+                    foreach (var card in new[] { "Flame Burst", "Chain Lightning", "Ice Spike", "Frost Nova" })
+                        g.GiveDebugCard(HeroClass.Sorcerer, card);
+                },
+            },
         };
 
         /// <summary>The player's team in an AiControlsOtherTeams scenario (the first spawned unit's TeamRoot).</summary>
@@ -120,12 +192,22 @@ namespace SagesOfOzvaram
             return unit;
         }
 
-        /// <summary>Move the named card from `heroClass`'s deck into its hand (or conjure a copy from the catalog if the deck doesn't have it).</summary>
+        /// <summary>Give the first unit of `heroClass` in the match the named card (see the BaseUnit overload).</summary>
         private void GiveDebugCard(HeroClass heroClass, string cardName)
         {
-            var hand = EnsureHandInitialized(heroClass);
+            var unit = _units.FirstOrDefault(u => u.Class == heroClass);
+            if (unit != null)
+                GiveDebugCard(unit, cardName);
+            else
+                GameLogger.Log($"[debug] no {heroClass} in the match for {cardName}");
+        }
+
+        /// <summary>Move the named card from `unit`'s own deck into its hand (or conjure a copy from the catalog if the deck doesn't have it).</summary>
+        private void GiveDebugCard(BaseUnit unit, string cardName)
+        {
+            var hand = EnsureHandInitialized(unit);
             object card = null;
-            if (_classDecks.TryGetValue(heroClass, out var deck) && deck != null)
+            if (GetUnitDeck(unit) is List<object> deck)
             {
                 card = deck.FirstOrDefault(c => c is SpellCard sc && sc.Name == cardName);
                 if (card != null)

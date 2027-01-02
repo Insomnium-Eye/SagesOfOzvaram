@@ -19,6 +19,9 @@ namespace SagesOfOzvaram.Units.Summons
             Resistance = 10;
             Accuracy = 7;
             Evasion = 6;
+            // plentiful MP, on request - Chitin Ward costs 5 MP per heal and summons don't regenerate MP.
+            MaxMP = 30;
+            CurrentMP = 30;
             // No Inventory/EquippedWeapon - summons fight with their race's innate move only
             // (Shadow Weave, via RaceAttacks), not weapons or cards.
         }

@@ -71,6 +71,7 @@ namespace SagesOfOzvaram
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
             _revealValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, range)
+                .Where(h => !ArenaWallBetween(casterHex, h))
                 .Where(h => _hexGrid.IsInBounds(h.col, h.row))
                 .ToHashSet();
 

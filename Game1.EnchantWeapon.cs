@@ -53,7 +53,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _enchantCandidates = _units.Where(u => u.IsAlive && (u == _playerUnit
+            _enchantCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && (u == _playerUnit
                     || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
                 .ToList();
 

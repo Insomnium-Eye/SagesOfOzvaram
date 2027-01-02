@@ -63,6 +63,9 @@ namespace SagesOfOzvaram.Combat
 
         /// <summary>Whoever got credited with a level-up from this hit (see ResolveAgainst's kill check) - null unless this hit actually killed a Wild-faction unit. Credited to the attacker's Owner if it has one (a summon's kill makes its summoner stronger, not the summon itself), otherwise the attacker directly.</summary>
         public BaseUnit LeveledUpUnit { get; set; }
+        /// <summary>Who got EXP for this kill, and how much (null/0 if this hit didn't kill or killed an ally).</summary>
+        public BaseUnit ExpCredited { get; set; }
+        public int ExpGained { get; set; }
 
         /// <summary>Every term behind Damage's own number (base/STR/INT/Guarding/specialist) - null if this hit missed. On request, so a combat log line can show its own math - see Move.GetDamageBreakdown.</summary>
         public DamageBreakdown DamageCalc { get; set; }
@@ -132,6 +135,44 @@ namespace SagesOfOzvaram.Combat
 
             var unitsSnapshot = allUnits as IList<BaseUnit> ?? allUnits.ToList();
 
+            var targets = SelectTargets(attacker, primaryTarget, move, sourceWeapon, grid, map, unitsSnapshot, aimDirection, pathStartHex, resolveBodyGuard: true);
+
+            var outcomes = new List<AttackOutcome>();
+            if (move.IsMultiHit && targets.Count == 1)
+            {
+                outcomes.AddRange(ResolveMultiHit(attacker, targets[0], move, sourceWeapon, grid, map, unitsSnapshot));
+                targets = new List<BaseUnit>();
+            }
+            foreach (var target in targets)
+                outcomes.Add(ResolveAgainst(attacker, target, move, sourceWeapon, grid, map, unitsSnapshot, isCounterAttack: isCounterAttack));
+
+            if (move.Chains && outcomes.Count == 1 && outcomes[0].Hit)
+                outcomes.AddRange(ResolveChain(attacker, outcomes[0].Target, move, sourceWeapon, grid, map, unitsSnapshot));
+
+            // Throw Dagger etc. - consume the weapon AFTER it's done its job this use.
+            if (move.ConsumesWeapon && sourceWeapon != null)
+                attacker.RemoveFromInventory(sourceWeapon);
+
+            return outcomes;
+        }
+
+        /// <summary>
+        /// Who `move` would hit if `attacker` used it right now from where it stands - the same
+        /// target shapes Resolve uses (cone, radius, line, path, multi-shot...), with no cost
+        /// paid, no rolls and no Body Guard swap. One entry per shot (Multi-Shot can repeat a
+        /// target). Chains aren't followed. Used by the AI to score options before acting.
+        /// </summary>
+        public static List<BaseUnit> PreviewTargets(BaseUnit attacker, BaseUnit primaryTarget, Move move,
+            Weapon sourceWeapon, HexGrid grid, Map map, IEnumerable<BaseUnit> allUnits, HexDirection? aimDirection = null,
+            (int col, int row)? pathStartHex = null)
+        {
+            var unitsSnapshot = allUnits as IList<BaseUnit> ?? allUnits.ToList();
+            return SelectTargets(attacker, primaryTarget, move, sourceWeapon, grid, map, unitsSnapshot, aimDirection, pathStartHex, resolveBodyGuard: false);
+        }
+
+        private static List<BaseUnit> SelectTargets(BaseUnit attacker, BaseUnit primaryTarget, Move move, Weapon sourceWeapon,
+            HexGrid grid, Map map, IList<BaseUnit> unitsSnapshot, HexDirection? aimDirection, (int col, int row)? pathStartHex, bool resolveBodyGuard)
+        {
             List<BaseUnit> targets;
             if (move.HitsPathRadius > 0 && pathStartHex.HasValue)
                 targets = GetPathTargets(attacker, pathStartHex.Value, move, sourceWeapon, grid, unitsSnapshot);
@@ -154,29 +195,34 @@ namespace SagesOfOzvaram.Combat
                 // HitsCone/HitsAllAdjacent/HitsRadius*/HitsLine/IsMultiShot), since the request
                 // describes a single focused attack and a single traveling projectile, not an
                 // AoE blast catching the ward incidentally.
-                if (primaryTarget != null)
+                if (primaryTarget != null && resolveBodyGuard)
                     primaryTarget = ResolveBodyGuardIntercept(primaryTarget, attacker, grid, map, unitsSnapshot);
                 targets = primaryTarget != null ? new List<BaseUnit> { primaryTarget } : new List<BaseUnit>();
             }
-
-            var outcomes = new List<AttackOutcome>();
-            if (move.IsMultiHit && targets.Count == 1)
-            {
-                outcomes.AddRange(ResolveMultiHit(attacker, targets[0], move, sourceWeapon, grid, map, unitsSnapshot));
-                targets = new List<BaseUnit>();
-            }
-            foreach (var target in targets)
-                outcomes.Add(ResolveAgainst(attacker, target, move, sourceWeapon, grid, map, unitsSnapshot, isCounterAttack: isCounterAttack));
-
-            if (move.Chains && outcomes.Count == 1 && outcomes[0].Hit)
-                outcomes.AddRange(ResolveChain(attacker, outcomes[0].Target, move, sourceWeapon, grid, map, unitsSnapshot));
-
-            // Throw Dagger etc. - consume the weapon AFTER it's done its job this use.
-            if (move.ConsumesWeapon && sourceWeapon != null)
-                attacker.RemoveFromInventory(sourceWeapon);
-
-            return outcomes;
+            targets.RemoveAll(t => Separated(attacker, t, grid));
+            return targets;
         }
+
+        /// <summary>
+        /// Arena wall (Game1.Arena.cs): true when `from` and `to` are on opposite sides of a
+        /// dividing wall, so nothing on one side can reach the other. Null when no wall is up.
+        /// </summary>
+        public static Func<(int col, int row), (int col, int row), bool> Barrier;
+
+        /// <summary>Copy a kill's EXP credit (BaseUnit.CreditKill) onto the outcome for the combat log.</summary>
+        private static void NoteKill(BaseUnit target, AttackOutcome outcome)
+        {
+            if (target.IsAlive || target.SlainBy == null || outcome.ExpCredited != null)
+                return;
+            outcome.ExpCredited = target.SlainBy;
+            outcome.ExpGained = target.ExpAwarded;
+            if (target.LevelsGrantedOnKill > 0)
+                outcome.LeveledUpUnit = target.SlainBy;
+        }
+
+        /// <summary>True if `a` and `b` stand on opposite sides of the arena wall (see Barrier).</summary>
+        public static bool Separated(BaseUnit a, BaseUnit b, HexGrid grid) =>
+            Barrier != null && a != null && b != null && Barrier(grid.WorldToHex(a.Position), grid.WorldToHex(b.Position));
 
         /// <summary>
         /// Body Guard, on request: if `target` currently has a living guard
@@ -446,6 +492,7 @@ namespace SagesOfOzvaram.Combat
         {
             var unitsSnapshot = allUnits as IList<BaseUnit> ?? allUnits.ToList();
             var outcomes = new List<AttackOutcome>();
+            hits = hits.Where(h => !Separated(attacker, h.Target, grid)).ToList();
             foreach (var (target, multiplier, chance, knockback) in hits)
             {
                 if (!target.IsAlive)
@@ -480,7 +527,7 @@ namespace SagesOfOzvaram.Combat
             for (int i = 0; i < jumps; i++)
             {
                 var fromHex = grid.WorldToHex(current.Position);
-                var candidates = allUnits.Where(u => u != attacker && u.IsAlive && !struck.Contains(u)
+                var candidates = allUnits.Where(u => u != attacker && u.IsAlive && !struck.Contains(u) && !Separated(attacker, u, grid)
                         && grid.GetDistance(fromHex.col, fromHex.row, grid.WorldToHex(u.Position).col, grid.WorldToHex(u.Position).row) <= move.ChainRange)
                     .ToList();
                 if (candidates.Count == 0)
@@ -648,12 +695,8 @@ namespace SagesOfOzvaram.Combat
                 outcome.Damage = killDamage;
                 target.ApplyDamageAggro(attacker, outcome.Damage);
                 outcome.TargetFainted = target.IsFainted;
-                if (killDamage > 0 && !target.IsAlive && target.Factions.Contains(Faction.Wild))
-                {
-                    var credited = attacker.Owner ?? attacker;
-                    credited.LevelUp();
-                    outcome.LeveledUpUnit = credited;
-                }
+                target.CreditKill(attacker);
+                NoteKill(target, outcome);
                 return outcome;
             }
 
@@ -770,19 +813,8 @@ namespace SagesOfOzvaram.Combat
 
             outcome.TargetFainted = target.IsFainted;
 
-            // Leveling System (first pass): landing the actual killing blow on a Wild-faction
-            // unit (an untamed beast OR one that's since been tamed - either way, still a
-            // "beast" by type) makes the CASTER stronger, not just the summon that happened to
-            // land the hit - see BaseUnit.LevelUp. A kill via a non-attack cause (e.g. a Bleed
-            // tick ticking on the beast's own turn, with no attacker to credit) doesn't trigger
-            // this yet, nor does killing an enemy hero/summon - both documented scope cuts on
-            // LevelUp itself, to be revisited once a real XP system replaces this.
-            if (damage > 0 && !target.IsAlive && target.Factions.Contains(Faction.Wild))
-            {
-                var credited = attacker.Owner ?? attacker;
-                credited.LevelUp();
-                outcome.LeveledUpUnit = credited;
-            }
+            // Leveling: BaseUnit.TakeDamage already credited the slayer's EXP - note it for the log.
+            NoteKill(target, outcome);
 
             // A status the target currently can't receive (e.g. Burning on a Wet unit) doesn't
             // land at all - no log line, no placement aggro.

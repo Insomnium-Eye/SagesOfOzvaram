@@ -262,8 +262,8 @@ namespace SagesOfOzvaram.Combat
         // ------------------------------------------------------------ Silenced
 
         /// <summary>
-        /// Silenced: no Spell/Summon Cards and no Abilities (Summon Portal, Consume Grass, Syphon,
-        /// ...). Attacks - weapon, magic weapon or racial - and Items still work. No severity.
+        /// Silenced: no Spell/Summon Cards and no Abilities (Summon Portal, Consume Grass,
+        /// ...). Syphon is physical and unaffected. Attacks - weapon, magic weapon or racial - and Items still work. No severity.
         /// Also breaks a channel. How long it lasts is up to the SOURCE (its RollingDuration -
         /// e.g. Stilled Tongue: 1 guaranteed turn, then coin flips up to 4).
         /// </summary>

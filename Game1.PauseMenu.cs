@@ -100,6 +100,11 @@ namespace SagesOfOzvaram
                     ConfirmCharacterSelection();
                     break;
                 default:
+                    if (_arenaLastPicks != null)
+                    {
+                        RestartArenaMatch(); // same match type and characters, fresh Round 1
+                        break;
+                    }
                     EnterOriginalMode();
                     _selectedCharacterIndex = characterIndex;
                     ConfirmCharacterSelection();
@@ -112,6 +117,8 @@ namespace SagesOfOzvaram
         /// <summary>UI/animation state that belongs to the old match and isn't reset by the Enter*Mode functions themselves.</summary>
         private void ClearTransientMatchState()
         {
+            _aiTurn = null; // an AI turn mid-way through its actions
+            _aiEnchantedWeapons.Clear();
             _pauseMenuActive = false;
             _consoleOpen = false;
             _tileMenuActive = false;

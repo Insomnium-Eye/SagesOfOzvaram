@@ -74,7 +74,7 @@ namespace SagesOfOzvaram.Combat
                 else
                 {
                     if (unit.CurrentAP >= RaceAttacks.RoachlinSyphon.APCost && unit.CurrentMP >= RaceAttacks.RoachlinSyphon.MPCost)
-                        options.Add(new TurnMenuOption { Id = "Syphon", Label = unit.IsSilenced ? "Syphon (Silenced)" : "Syphon" });
+                        options.Add(new TurnMenuOption { Id = "Syphon", Label = "Syphon" }); // physical - Silence doesn't block it
                     bool canGuardWhilePinning = unit.CurrentAP >= unit.GuardAPCost;
                     options.Add(new TurnMenuOption { Id = "End", Label = canGuardWhilePinning ? "Guard" : "End" });
                 }
@@ -170,7 +170,8 @@ namespace SagesOfOzvaram.Combat
             bool canPickUp = unit.CanPickUpItems && unit.CurrentAP >= BaseUnit.PickUpAPCost && droppedItems.Any(d =>
                 grid.GetDistance(unitHex.col, unitHex.row, grid.WorldToHex(d.Position).col, grid.WorldToHex(d.Position).row) <= 1
                 && ((d.Item is ConsumableItem consumable && unit.CanCarryConsumable(consumable))
-                    || (d.Item is Weapon weapon && unit.CanCarryWeapon(weapon))));
+                    || (d.Item is Weapon weapon && unit.CanCarryWeapon(weapon))
+                    || (d.Item is WeaponCache && WeaponCache.CarryableFor(unit).Count > 0)));
             // Toggles (e.g. Halo of Tez): a free "End <name>" option for each one active.
             foreach (var toggle in unit.StatusEffects.Where(e => e.ToggleOffLabel != null))
                 options.Add(new TurnMenuOption { Id = "ToggleOff:" + toggle.Name, Label = toggle.ToggleOffLabel });

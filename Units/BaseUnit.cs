@@ -19,36 +19,98 @@ namespace SagesOfOzvaram.Units
         /// <summary>No real XP curve/stat-growth table exists yet (GDD §4.2's Journeyman/Expert/Master/Transcendent tiers are still unimplemented) - defaults to 1 as a display placeholder, except the 4 Apprentice hero classes, which start at 5 (see each class's own constructor) so a fresh summoner can already afford a few low-cost cards (see SpellCard/SummonCard cost-vs-Level gating below) without having to grind first. Also gates which Wild creatures are tameable (Tame Beast requires Level &lt;= the caster's own) and, now, which spell/summon cards a caster can afford to cast at all - see LevelUp.</summary>
         public int Level { get; set; } = 1;
 
-        /// <summary>
-        /// First-pass leveling effect (GDD §4.3 "stat growth per level" - no real curve/table
-        /// exists yet, this is a flat placeholder to be refined later): +1 Level, +2 to every
-        /// core stat (Strength/Accuracy/Evasion/Intelligence/Defense/Resistance/Speed), and +2 to
-        /// each Max/Current pair (HP, MP, AP) together, so the unit is tangibly stronger the
-        /// instant it happens rather than only on its next turn's regen. Currently triggered only
-        /// by landing the killing blow on a Wild-faction unit (see AttackResolver.ResolveAgainst)
-        /// - killing an enemy hero/summon does not grant a level yet, and neither does a beast
-        /// dying to a non-attack cause (e.g. a Bleed tick with no attacker to credit) - both are
-        /// scope cuts for this first pass, not permanent design.
-        /// </summary>
-        /// <summary>Undo one LevelUp (every stat -2), never below Level 1. Dev tooling (the "level" console command).</summary>
+        // ------------------------------------------------------------------ Leveling (EXP)
+        //
+        // On request: slaying an enemy grants the slayer (a summon's Owner) that unit's ExpReward;
+        // enough EXP levels it up. Every level raises every stat by LevelStatGrowth; a unit's
+        // SpecialStat (heroes: Sorcerer INT, Cleric RES, Hunter STR, Warrior DEF) gets
+        // SpecialStatExtraGrowth more, and every 10th level SpecialStatMilestoneBonus more on top.
+        // AP never grows - it stays where the unit's rank put it (5 for a Normal hero).
+
+        /// <summary>Every stat's gain per level.</summary>
+        public const int LevelStatGrowth = 1;
+        /// <summary>Extra gain per level for the unit's SpecialStat (on top of LevelStatGrowth).</summary>
+        public const int SpecialStatExtraGrowth = 1;
+        /// <summary>Extra SpecialStat gain on every 10th level (10, 20, 30...).</summary>
+        public const int SpecialStatMilestoneBonus = 3;
+
+        /// <summary>EXP earned toward the next level.</summary>
+        public int Experience { get; set; }
+
+        /// <summary>EXP needed to go from this level to the next.</summary>
+        public int ExpToNextLevel => 30 + 10 * Level;
+
+        /// <summary>EXP this unit is worth to whoever slays it - heroes by level, everything else by rank (plus a little per level). Override per unit to specify.</summary>
+        public virtual int ExpReward => Class != HeroClass.None
+            ? 40 + 5 * Level
+            : Rank switch
+            {
+                UnitRank.Weak => 10,
+                UnitRank.Normal => 20,
+                UnitRank.Elite => 40,
+                UnitRank.Hero => 60,
+                UnitRank.Boss => 150,
+                UnitRank.Legendary => 300,
+                _ => 500,
+            } + 2 * (Level - 1);
+
+        /// <summary>The stat that grows faster on level-up. Heroes by class; other units have none (every stat +1) unless they override it.</summary>
+        public virtual LevelStat SpecialStat => Class switch
+        {
+            HeroClass.Sorcerer => LevelStat.Intelligence,
+            HeroClass.Cleric => LevelStat.Resistance,
+            HeroClass.Hunter => LevelStat.Strength,
+            HeroClass.Warrior => LevelStat.Defense,
+            _ => LevelStat.None,
+        };
+
+        /// <summary>Who landed the killing blow (set by TakeDamage, cleared if the unit is brought back). Game1 uses it for the weapon drop roll.</summary>
+        public BaseUnit SlainBy { get; set; }
+        /// <summary>EXP the slayer got for this unit, and how many levels that gave it (for the combat log).</summary>
+        public int ExpAwarded { get; set; }
+        public int LevelsGrantedOnKill { get; set; }
+        /// <summary>Game1 already rolled this death's weapon drop.</summary>
+        public bool WeaponDropRolled { get; set; }
+
+        /// <summary>How much `stat` rises on reaching `level`.</summary>
+        public int LevelGrowthFor(LevelStat stat, int level)
+        {
+            int amount = LevelStatGrowth;
+            if (stat != LevelStat.None && stat == SpecialStat)
+                amount += SpecialStatExtraGrowth + (level % 10 == 0 ? SpecialStatMilestoneBonus : 0);
+            return amount;
+        }
+
+        private void ApplyLevelGrowth(int level, int sign)
+        {
+            Strength += sign * LevelGrowthFor(LevelStat.Strength, level);
+            Accuracy += sign * LevelGrowthFor(LevelStat.Accuracy, level);
+            Evasion += sign * LevelGrowthFor(LevelStat.Evasion, level);
+            Intelligence += sign * LevelGrowthFor(LevelStat.Intelligence, level);
+            Defense += sign * LevelGrowthFor(LevelStat.Defense, level);
+            Resistance += sign * LevelGrowthFor(LevelStat.Resistance, level);
+            Speed += sign * LevelGrowthFor(LevelStat.Speed, level);
+            int hp = LevelGrowthFor(LevelStat.HP, level);
+            MaxHP += sign * hp;
+            HP = sign > 0 ? HP + hp : Math.Min(Math.Max(1, HP - hp), MaxHP);
+            int mp = LevelGrowthFor(LevelStat.MP, level);
+            MaxMP += sign * mp;
+            CurrentMP = Math.Clamp(CurrentMP + sign * mp, 0, MaxMP);
+        }
+
+        public void LevelUp()
+        {
+            Level++;
+            ApplyLevelGrowth(Level, +1);
+        }
+
+        /// <summary>Undo one LevelUp exactly, never below Level 1. Dev tooling (the "level" console command).</summary>
         public void LevelDown()
         {
             if (Level <= 1)
                 return;
+            ApplyLevelGrowth(Level, -1);
             Level--;
-            Strength -= 2;
-            Accuracy -= 2;
-            Evasion -= 2;
-            Intelligence -= 2;
-            Defense -= 2;
-            Resistance -= 2;
-            Speed -= 2;
-            MaxHP -= 2;
-            HP = Math.Min(Math.Max(1, HP - 2), MaxHP);
-            MaxMP -= 2;
-            CurrentMP = Math.Clamp(CurrentMP - 2, 0, MaxMP);
-            MaxAP -= 2;
-            CurrentAP = Math.Clamp(CurrentAP - 2, 0, MaxAP);
         }
 
         /// <summary>Level up/down one step at a time to `level` (min 1), so stats match a unit that leveled naturally.</summary>
@@ -61,22 +123,31 @@ namespace SagesOfOzvaram.Units
                 LevelDown();
         }
 
-        public void LevelUp()
+        /// <summary>Add EXP and level up as many times as it covers. Returns the levels gained.</summary>
+        public int GainExperience(int amount)
         {
-            Level++;
-            Strength += 2;
-            Accuracy += 2;
-            Evasion += 2;
-            Intelligence += 2;
-            Defense += 2;
-            Resistance += 2;
-            Speed += 2;
-            MaxHP += 2;
-            HP += 2;
-            MaxMP += 2;
-            CurrentMP += 2;
-            MaxAP += 2;
-            CurrentAP += 2;
+            Experience += Math.Max(0, amount);
+            int gained = 0;
+            while (Experience >= ExpToNextLevel)
+            {
+                Experience -= ExpToNextLevel;
+                LevelUp();
+                gained++;
+            }
+            return gained;
+        }
+
+        /// <summary>`slayer` (or its Owner, for a summon) killed this unit: credit the EXP once. No EXP for killing an ally.</summary>
+        public void CreditKill(BaseUnit slayer)
+        {
+            if (slayer == null || IsAlive || SlainBy != null)
+                return;
+            var credited = slayer.Owner ?? slayer;
+            if (credited == this || credited.TeamRoot == TeamRoot)
+                return;
+            SlainBy = credited;
+            ExpAwarded = ExpReward;
+            LevelsGrantedOnKill = credited.GainExperience(ExpAwarded);
         }
 
         public int HP { get; set; }
@@ -1743,6 +1814,8 @@ namespace SagesOfOzvaram.Units
             var breakdown = PreviewDamageTaken(damage, damageType);
             var racialMods = RaceCatalog.GetModifiers(Race);
             ApplyRawDamage(breakdown.FinalDamage);
+            if (!IsAlive)
+                CreditKill(attacker); // EXP to the slayer - every damage source with an attacker
             ReactToElementalDamage(damageType);
 
             // Rage, reworked on request ("it should add the 'Rage' buff to the caster, which

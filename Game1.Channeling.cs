@@ -161,6 +161,7 @@ namespace SagesOfOzvaram
             int range = move.GetEffectiveRange(_playerUnit, null);
             var occupied = _units.Where(u => u.IsAlive).Select(u => _hexGrid.WorldToHex(u.Position)).ToHashSet();
             _skillShotValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, range)
+                .Where(h => !ArenaWallBetween(casterHex, h))
                 .Where(h => h != casterHex && _hexGrid.IsInBounds(h.col, h.row))
                 .Where(h => !move.RequiresUnoccupiedTile
                     || (Pathfinder.IsPassable(_hexGrid, _map, h.col, h.row, occupied) && !IsSolidForProjectile(h)))
@@ -589,7 +590,7 @@ namespace SagesOfOzvaram
             {
                 foreach (var hex in _hexGrid.GetHexesInRadius(center.col, center.row, spec.ExplosionRadius))
                 {
-                    if (!_hexGrid.IsInBounds(hex.col, hex.row))
+                    if (!_hexGrid.IsInBounds(hex.col, hex.row) || ArenaWallBetween(center, hex))
                         continue;
                     TryIgniteTree(hex.col, hex.row, 1f);
                     PlaceFlame(hex.col, hex.row);

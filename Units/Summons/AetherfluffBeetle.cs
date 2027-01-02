@@ -25,6 +25,9 @@ namespace SagesOfOzvaram.Units.Summons
             // regardless of team.
             ManaAuraRange = 4;
             ManaAuraAmount = 5;
+            // a deep MP pool to match its mana theme (on request) - also what makes Mana Burn worth casting on it.
+            MaxMP = 25;
+            CurrentMP = 25;
             // No Inventory/EquippedWeapon - summons fight with their race's innate move only
             // (Nudge, via RaceAttacks), not weapons or cards.
         }

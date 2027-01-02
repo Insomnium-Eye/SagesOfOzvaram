@@ -752,7 +752,7 @@ namespace SagesOfOzvaram.Maps
             AddOutput("list cards <ClassID> - list only that class's own cards, Generic excluded (0=Generic, 1=Sorcerer, 2=Warrior, 3=Cleric, 4=Hunter)");
             AddOutput("add card <CardID> - add a spell/summon card (by integer ID) to the player's hand for testing");
             AddOutput("summon <UnitID> <TeamID> - spawn a summon creature directly onto a clicked tile, bypassing AP/MP/hand entirely. TeamID: 0=Neutral, 1=Sorcerer, 2=Warrior, 3=Cleric, 4=Hunter");
-            AddOutput("debug <CategoryID> <ScenarioID> - start a preset Debug match with standard AP/MP (works from the Start Menu). 'debug' alone lists them. 01 01 = Gloamraven Ossuary vs Sorcerer, 01 02 = Rootmoss Stonegloom vs Sorcerer");
+            AddOutput("debug <CategoryID> <ScenarioID> - start a preset Debug match with standard AP/MP (works from the Start Menu). 'debug' alone lists them. 01 01 = Gloamraven Ossuary vs Sorcerer, 01 02 = Rootmoss Stonegloom vs Sorcerer, 02 01-07 = AI scenarios (healer, lethal, idle, squad, interrupt, flee, area)");
             AddOutput("test mode - enter Test Mode: 6x6 grass map, all 4 classes spawned, unlimited AP/MP, deck has every card (Untested first) - pre-release dev tooling, currently the default on launch");
             AddOutput("original mode - switch back to the normal 20x15 procedural map, character select, and standard decks/AP/MP");
             AddOutput("weather - show the current weather");

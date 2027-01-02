@@ -21,6 +21,8 @@ namespace SagesOfOzvaram
         {
             StartMenu,
             CharacterSelect,
+            ArenaModeSelect, // Arena: Free for all / Team match (Game1.Arena.cs)
+            ArenaCardPick,   // Arena: pick 3 of 5 cards at a round's start
             Playing,
             MatchOver
         }
@@ -328,11 +330,11 @@ namespace SagesOfOzvaram
         private int _handCardIndex = 0;
         private int? _highlightedHandCardIndex;
         private readonly Random _deckRandom = new Random();
-        private readonly Dictionary<HeroClass, List<object>> _classDecks = new Dictionary<HeroClass, List<object>>();
-        private readonly Dictionary<HeroClass, List<object>> _classHands = new Dictionary<HeroClass, List<object>>();
+        private readonly Dictionary<BaseUnit, List<object>> _unitDecks = new Dictionary<BaseUnit, List<object>>();
+        private readonly Dictionary<BaseUnit, List<object>> _unitHands = new Dictionary<BaseUnit, List<object>>();
 
-        /// <summary>Every card a class has actually USED (cast, successfully or not - see DiscardCard), one pile per class, same shape as _classHands/_classDecks. Nothing currently reads from these piles (no reshuffle-on-empty-deck mechanic exists yet - see Card/Deck System's "Depletion" note) - this exists so a used card has somewhere real to go instead of just vanishing, which is what this whole discard-pile system was added to fix.</summary>
-        private readonly Dictionary<HeroClass, List<object>> _classDiscardPiles = new Dictionary<HeroClass, List<object>>();
+        /// <summary>Decks, hands and discard piles belong to each UNIT, not its class (on request: two Sorcerers have their own spell pools). A unit's deck is built the first time anything asks for it (GetUnitDeck) - its class's random deck normally, the test deck in Debug. Every card a unit has actually USED (cast, successfully or not - see DiscardCard), one pile per class, same shape as _unitHands/_unitDecks. Nothing currently reads from these piles (no reshuffle-on-empty-deck mechanic exists yet - see Card/Deck System's "Depletion" note) - this exists so a used card has somewhere real to go instead of just vanishing, which is what this whole discard-pile system was added to fix.</summary>
+        private readonly Dictionary<BaseUnit, List<object>> _unitDiscardPiles = new Dictionary<BaseUnit, List<object>>();
 
         private int _selectedCharacterIndex = 0;  // Sorcerer is the default selection
 
@@ -662,6 +664,8 @@ namespace SagesOfOzvaram
 
         protected override void Initialize()
         {
+            AttackResolver.Barrier = ArenaWallBetween; // the Arena wall stops every attack shape (no-op with no wall up)
+
             // Asset registry
             _assetRegistry = new AssetRegistry();
             RegisterDefaultAssets();
@@ -836,6 +840,7 @@ namespace SagesOfOzvaram
         private string EnterTestMode(DebugScenario scenario = null)
         {
             RememberMatchMode(MatchMode.Debug);
+            ResetArenaState();
             _activeDebugScenario = scenario;
             GameLogger.ResetForNewMatch();
             _hasLoggedAnyUnitTurn = false;
@@ -882,7 +887,8 @@ namespace SagesOfOzvaram
 
             _testModeActive = true;
 
-            // Every class gets its own independent test deck/hand (not just whichever unit
+            GenerateClassDecks(); // forget the last match's per-unit decks/hands
+            // Every unit gets its own independent test deck/hand (not just whichever unit
             // starts in control) - the player takes control of EACH unit on its own turn (see
             // the _testModeActive follow in Update), so testing something that requires
             // controlling more than one side - taking damage, breaking Meditate on the unit
@@ -892,9 +898,9 @@ namespace SagesOfOzvaram
             {
                 if (unit.Class == HeroClass.None)
                     continue; // a summoned creature, not a "Summoner" - no deck/hand of its own
-                _classDecks[unit.Class] = BuildTestDeck(unit.Class);
-                _classHands[unit.Class] = new List<object>();
-                _classDiscardPiles[unit.Class] = new List<object>();
+                _unitDecks[unit] = BuildTestDeck(unit.Class);
+                _unitHands[unit] = new List<object>();
+                _unitDiscardPiles[unit] = new List<object>();
             }
 
             _playerUnit = _units[0];
@@ -968,7 +974,7 @@ namespace SagesOfOzvaram
             _openWorldModeActive = false;
             _openWorldChunkCache.Clear();
 
-            var playerDeck = _classDecks[_playerUnit.Class];
+            var playerDeck = GetUnitDeck(_playerUnit) ?? new List<object>();
             int untestedCount = playerDeck.Count(c => !IsCardTested(c));
             if (scenario != null)
                 return $"Debug scenario {scenario.Category:00} {scenario.Id:00} - {scenario.Name}: "
@@ -1012,6 +1018,8 @@ namespace SagesOfOzvaram
         private string EnterOriginalMode()
         {
             RememberMatchMode(MatchMode.Arena);
+            ResetArenaState();
+            _arenaLastPicks = null; // the classic 4-corner match, not the round-based Arena
             GameLogger.ResetForNewMatch();
             _hasLoggedAnyUnitTurn = false;
 
@@ -1118,6 +1126,7 @@ namespace SagesOfOzvaram
         private string EnterOpenWorldMode()
         {
             RememberMatchMode(MatchMode.OpenWorld);
+            ResetArenaState();
             GameLogger.ResetForNewMatch();
             _hasLoggedAnyUnitTurn = false;
 
@@ -1667,9 +1676,22 @@ namespace SagesOfOzvaram
             {
                 HandleCharacterSelectInput(keyboardState, mouseState);
             }
+            else if (_gameState == GameState.ArenaModeSelect)
+            {
+                HandleArenaModeSelectInput(keyboardState, mouseState);
+            }
+            else if (_gameState == GameState.ArenaCardPick)
+            {
+                HandleArenaCardPickInput(keyboardState, mouseState);
+            }
             else if (_gameState == GameState.MatchOver)
             {
-                // Nothing to update - just showing the result screen (see Draw).
+                // Just showing the result screen (see Draw). Arena: E goes back to the Start Menu.
+                if (_arenaActive && keyboardState.IsKeyDown(Keys.E) && !_previousKeyboardState.IsKeyDown(Keys.E))
+                {
+                    ResetArenaState();
+                    _gameState = GameState.StartMenu;
+                }
             }
             else
             {
@@ -1689,6 +1711,27 @@ namespace SagesOfOzvaram
                 // Siltfin Mawpike's land/water state, on request (see ApplyAmphibiousTerrainEffects).
                 ApplyAmphibiousTerrainEffects();
                 UpdateChannelsAndProjectiles((float)gameTime.ElapsedGameTime.TotalSeconds);
+
+                // Slain enemies (credited to a slayer - see BaseUnit.CreditKill) drop a weapon 10% of
+                // the time, once per death; a unit brought back up can be slain (and drop) again.
+                foreach (var unit in _units)
+                {
+                    if (unit.IsAlive)
+                    {
+                        unit.SlainBy = null;
+                        unit.WeaponDropRolled = false;
+                    }
+                    else if (unit.SlainBy != null && !unit.WeaponDropRolled)
+                    {
+                        unit.WeaponDropRolled = true;
+                        if (_deckRandom.NextDouble() < WeaponCache.DropChance)
+                        {
+                            _droppedItems.Add(new DroppedItem(new WeaponCache(), unit.Position));
+                            ShowCombatMessage($"{unit.Name} dropped a weapon!");
+                            GameLogger.Log($"[loot] {unit.Name} (slain by {unit.SlainBy.Name}) dropped a weapon");
+                        }
+                    }
+                }
 
                 foreach (var deadBeast in _units.Where(u => !u.IsAlive && u.Factions.Contains(Faction.Wild)))
                 {
@@ -1712,7 +1755,17 @@ namespace SagesOfOzvaram
                 // reduce HP to 0. A hero (Owner == null, not Faction.Wild) is deliberately left
                 // alone here - its corpse stays exactly as it already did. A TAMED beast (Owner
                 // set) is already covered by the Owner != null half, same as any other summon.
-                _units.RemoveAll(u => !u.IsAlive && (u.Owner != null || u.Factions.Contains(Faction.Wild)));
+                _units.RemoveAll(u => !u.IsAlive && (u.Owner != null || u.Factions.Contains(Faction.Wild) || _arenaMonsters.ContainsKey(u)));
+
+                // Arena: cards on the ground, and whether this round is finished (Game1.Arena.cs).
+                UpdateArenaCardPickups();
+                if (UpdateArenaRound())
+                {
+                    _previousKeyboardState = keyboardState;
+                    _previousMouseState = mouseState;
+                    base.Update(gameTime);
+                    return;
+                }
 
                 // FFA win check - a unit's team is itself, or whoever summoned it (see
                 // GetTeamRoot/BaseUnit.Owner); the moment at most one team still has a living
@@ -1726,11 +1779,13 @@ namespace SagesOfOzvaram
                 // can still attack if already in range, and a stray kill ending the "match" would
                 // cut a testing session short for no reason.
                 var stillStandingTeams = _units
-                    .Where(u => !u.IsFainted && !(u.Owner == null && u.Factions.Contains(Faction.Wild)))
+                    .Where(u => !u.IsFainted && !(u.Owner == null && u.Factions.Contains(Faction.Wild)) && !_arenaMonsters.ContainsKey(u))
                     .Select(GetTeamRoot).Distinct().ToList();
                 if (!_testModeActive && !_openWorldModeActive && stillStandingTeams.Count <= 1)
                 {
                     _matchWinner = stillStandingTeams.Count == 1 ? stillStandingTeams[0] : null;
+                    if (_arenaActive)
+                        SetArenaWinnerText(_matchWinner);
                     _gameState = GameState.MatchOver;
                     _previousKeyboardState = keyboardState;
                     _previousMouseState = mouseState;
@@ -1929,6 +1984,9 @@ namespace SagesOfOzvaram
                             // through to RunSimpleAI as it always has.
                             else if (!_testModeActive)
                             {
+                                // Arena Team match: the player runs both of their casters, each on its own turn.
+                                if (_arenaPlayerUnits.Contains(_turnSystem.CurrentUnit))
+                                    _playerHero = _turnSystem.CurrentUnit;
                                 BaseUnit desiredController = IsPlayerControllableSummon(_turnSystem.CurrentUnit)
                                     ? _turnSystem.CurrentUnit
                                     : _playerHero;
@@ -2197,6 +2255,13 @@ namespace SagesOfOzvaram
                                 RunSimpleAI(batchedUnit);
                                 LogIfAiTurnWasSilent(batchedUnit);
                             }
+                            else if (_aiTurn != null)
+                            {
+                                // The AI takes one action at a time (Game1.AI.cs), each once the
+                                // last one's walk has finished playing.
+                                if (AiReadyForNextStep())
+                                    ContinueAiTurn();
+                            }
                             else if (!_hasAutoAdvancedThisTurn)
                             {
                                 _hasAutoAdvancedThisTurn = true;
@@ -2218,9 +2283,14 @@ namespace SagesOfOzvaram
                                 RunSimpleAI(actingUnit);
                                 LogIfAiTurnWasSilent(actingUnit);
                             }
+                            else if (!isPlayerTurn && _aiTurn != null && AiReadyForNextStep())
+                            {
+                                ContinueAiTurn(); // the AI's next action (Game1.AI.cs)
+                            }
 
-                            // Auto-advance to next unit after 3 seconds (once per unit, non-player units only)
-                            if (!isPlayerTurn && _turnSystem.UnitTurnElapsed > 3f && !_hasAutoAdvancedThisTurn)
+                            // Auto-advance to next unit after 3 seconds (once per unit, non-player
+                            // units only), and never while the AI still has actions to take.
+                            if (!isPlayerTurn && _turnSystem.UnitTurnElapsed > 3f && !_hasAutoAdvancedThisTurn && _aiTurn == null)
                             {
                                 _hasAutoAdvancedThisTurn = true;
                                 _turnSystem.NextUnit();
@@ -2355,9 +2425,9 @@ namespace SagesOfOzvaram
         /// </summary>
         private void ConfirmStartMenuSelection()
         {
-            if (_startMenuIndex == 0) // Arena
+            if (_startMenuIndex == 0) // Arena - pick Free for all / Team match first (Game1.Arena.cs)
             {
-                EnterOriginalMode();
+                OpenArenaModeSelect();
             }
             else if (_startMenuIndex == 1) // Debug
             {
@@ -2463,34 +2533,53 @@ namespace SagesOfOzvaram
                 return;
             }
 
+            if (_arenaActive)
+            {
+                ArenaConfirmCharacter(); // Game1.Arena.cs
+                return;
+            }
+
             _playerUnit = _units[_selectedCharacterIndex];
             _playerHero = _playerUnit;
             EnsurePlayerHandInitialized();
             _gameState = GameState.Playing;
         }
 
-        /// <summary>Ensure `heroClass` has an initialized hand (drawing a starting 3-card hand from its own deck - see GenerateClassDecks - if it's currently empty). The class-keyed `_classHands`/`_classDecks` dictionaries work identically whether that class happens to be the player's or an AI-controlled hero's (each of the 4 classes belongs to exactly one unit at a time) - this just guarantees one actually exists before anything (the player's own hand UI, or now AI decision-making - see Game1.TryAiSummon) reads it.</summary>
-        private List<object> EnsureHandInitialized(HeroClass heroClass)
+        /// <summary>Ensure `owner` has an initialized hand of its own (drawing a starting 3-card hand from its own deck - see GetUnitDeck - if it's currently empty). Hands belong to units, not classes, so two Sorcerers never share one; works the same for the player's unit and AI-controlled heroes.</summary>
+        private List<object> EnsureHandInitialized(BaseUnit owner)
         {
-            if (!_classHands.TryGetValue(heroClass, out var hand) || hand == null)
+            if (!_unitHands.TryGetValue(owner, out var hand) || hand == null)
             {
                 hand = new List<object>();
-                _classHands[heroClass] = hand;
+                _unitHands[owner] = hand;
             }
 
             if (hand.Count == 0)
             {
-                hand.AddRange(DrawCardsFromDeck(heroClass, 3));
-                _classHands[heroClass] = hand;
+                hand.AddRange(DrawCardsFromDeck(owner, 3));
+                _unitHands[owner] = hand;
             }
 
             // Covers the one path DiscardCard's own hook (see EnsureReshuffleCardIfNeeded) can't:
             // a class whose deck was ALREADY empty the very first time its hand is initialized
             // (the draw above found nothing, so hand is still empty too) - no discard ever
             // happened, so that hook never ran.
-            EnsureReshuffleCardIfNeeded(heroClass);
+            EnsureReshuffleCardIfNeeded(owner);
 
             return hand;
+        }
+
+        /// <summary>`unit`'s own deck, built on first use (its class's random deck, or the test deck in Debug). Null for a unit with no class (summons, beasts).</summary>
+        private List<object> GetUnitDeck(BaseUnit unit)
+        {
+            if (unit == null || unit.Class == HeroClass.None)
+                return null;
+            if (!_unitDecks.TryGetValue(unit, out var deck) || deck == null)
+            {
+                deck = _testModeActive ? BuildTestDeck(unit.Class) : BuildRandomClassDeck(unit.Class);
+                _unitDecks[unit] = deck;
+            }
+            return deck;
         }
 
         /// <summary>
@@ -2502,49 +2591,50 @@ namespace SagesOfOzvaram
         /// hand, player or AI) and EnsureHandInitialized (the one empty-from-the-start edge case
         /// DiscardCard can't see, see its own comment there).
         /// </summary>
-        private void EnsureReshuffleCardIfNeeded(HeroClass heroClass)
+        private void EnsureReshuffleCardIfNeeded(BaseUnit owner)
         {
-            if (heroClass == HeroClass.None)
+            if (owner == null || owner.Class == HeroClass.None || _arenaActive) // Arena has no decks to reshuffle
                 return;
 
-            bool deckEmpty = !_classDecks.TryGetValue(heroClass, out var deck) || deck == null || deck.Count == 0;
-            bool handEmpty = !_classHands.TryGetValue(heroClass, out var hand) || hand == null || hand.Count == 0;
+            var deck = GetUnitDeck(owner);
+            bool deckEmpty = deck == null || deck.Count == 0;
+            bool handEmpty = !_unitHands.TryGetValue(owner, out var hand) || hand == null || hand.Count == 0;
             if (!deckEmpty || !handEmpty)
                 return;
 
             if (hand == null)
             {
                 hand = new List<object>();
-                _classHands[heroClass] = hand;
+                _unitHands[owner] = hand;
             }
 
             hand.Add(SpellCatalog.Reshuffle);
 
-            if (_playerUnit != null && _playerUnit.Class == heroClass)
+            if (_playerUnit != null && _playerUnit == owner)
                 _availableHandCards = new List<object>(hand);
         }
 
         /// <summary>
-        /// Adds `card` directly to `heroClass`'s own hand - same "just Add it" shape
+        /// Adds `card` directly to `owner`'s own hand - same "just Add it" shape
         /// EnsureReshuffleCardIfNeeded already uses for Reshuffle, generalized to any
         /// dynamically-granted card (currently only Sanctified Prelude's own Sanctified Strike
         /// grant - see ApplyGrantedCards). No hand-size-cap check, matching Reshuffle's own
         /// precedent (an earned bonus card isn't turned away for a full hand).
         /// </summary>
-        private void GrantCardToHand(HeroClass heroClass, object card)
+        private void GrantCardToHand(BaseUnit owner, object card)
         {
-            if (heroClass == HeroClass.None)
+            if (owner == null || owner.Class == HeroClass.None)
                 return;
 
-            if (!_classHands.TryGetValue(heroClass, out var hand) || hand == null)
+            if (!_unitHands.TryGetValue(owner, out var hand) || hand == null)
             {
                 hand = new List<object>();
-                _classHands[heroClass] = hand;
+                _unitHands[owner] = hand;
             }
 
             hand.Add(card);
 
-            if (_playerUnit != null && _playerUnit.Class == heroClass)
+            if (_playerUnit != null && _playerUnit == owner)
                 _availableHandCards = new List<object>(hand);
         }
 
@@ -2560,7 +2650,7 @@ namespace SagesOfOzvaram
         {
             foreach (var card in outcomes.Where(o => o.GrantedCard != null).Select(o => o.GrantedCard))
             {
-                GrantCardToHand(attacker.Class, card);
+                GrantCardToHand(attacker, card);
                 ShowCombatMessage($"{attacker.Name}'s faith guides a follow-up strike - {card.Name} added to hand!");
             }
         }
@@ -2627,7 +2717,7 @@ namespace SagesOfOzvaram
             if (_playerUnit == null)
                 return;
 
-            var hand = EnsureHandInitialized(_playerUnit.Class);
+            var hand = EnsureHandInitialized(_playerUnit);
 
             _availableHandCards = new List<object>(hand);
             if (_availableHandCards.Count > 0)
@@ -2643,9 +2733,10 @@ namespace SagesOfOzvaram
             return drawCount == 0 ? 1 : 1 << drawCount;
         }
 
-        private List<object> DrawCardsFromDeck(HeroClass heroClass, int count)
+        private List<object> DrawCardsFromDeck(BaseUnit owner, int count)
         {
-            if (!_classDecks.TryGetValue(heroClass, out var deck) || deck == null)
+            var deck = GetUnitDeck(owner);
+            if (deck == null)
                 return new List<object>();
 
             var drawn = new List<object>();
@@ -2654,12 +2745,11 @@ namespace SagesOfOzvaram
                 // Test Mode draws sequentially from the FRONT of the deck instead of randomly -
                 // BuildTestDeck sorts Untested cards there, so "Untested cards always come up
                 // first" actually holds; a random draw would make that ordering meaningless.
-                int cardIndex = _testModeActive ? 0 : Dice.Range(_deckRandom, 1, deck.Count, $"{heroClass} card draw (deck position)") - 1;
+                int cardIndex = _testModeActive ? 0 : Dice.Range(_deckRandom, 1, deck.Count, $"{owner.Name} card draw (deck position)") - 1;
                 drawn.Add(deck[cardIndex]);
                 deck.RemoveAt(cardIndex);
             }
 
-            _classDecks[heroClass] = deck;
             return drawn;
         }
 
@@ -2668,7 +2758,7 @@ namespace SagesOfOzvaram
             if (_playerUnit == null)
                 return;
 
-            if (_classHands.TryGetValue(_playerUnit.Class, out var currentHand) && currentHand != null && currentHand.Count >= MaxHandSize)
+            if (_unitHands.TryGetValue(_playerUnit, out var currentHand) && currentHand != null && currentHand.Count >= MaxHandSize)
             {
                 ShowCombatMessage($"{_playerUnit.Name}'s hand is full ({MaxHandSize}/{MaxHandSize}) - can't draw another card.");
                 return;
@@ -2678,18 +2768,19 @@ namespace SagesOfOzvaram
             if (_playerUnit.CurrentAP < drawCost)
                 return;
 
-            if (!_classDecks.TryGetValue(_playerUnit.Class, out var deck) || deck == null || deck.Count == 0)
+            var deck = GetUnitDeck(_playerUnit);
+            if (deck == null || deck.Count == 0)
                 return;
 
-            var drawnCard = DrawCardsFromDeck(_playerUnit.Class, 1);
+            var drawnCard = DrawCardsFromDeck(_playerUnit, 1);
             if (drawnCard.Count == 0)
                 return;
 
-            if (!_classHands.TryGetValue(_playerUnit.Class, out var hand) || hand == null)
+            if (!_unitHands.TryGetValue(_playerUnit, out var hand) || hand == null)
                 hand = new List<object>();
 
             hand.Add(drawnCard[0]);
-            _classHands[_playerUnit.Class] = hand;
+            _unitHands[_playerUnit] = hand;
             _playerUnit.SpendAP(drawCost);
             _playerUnit.RecordCardDraw();
 
@@ -2699,22 +2790,22 @@ namespace SagesOfOzvaram
         }
 
         /// <summary>
-        /// Moves `card` from `hand` into that class's discard pile (see _classDiscardPiles) - a
+        /// Moves `card` from `hand` into that class's discard pile (see _unitDiscardPiles) - a
         /// used card now goes SOMEWHERE real instead of just vanishing. Shared by the player's own
         /// RemoveCardFromHand (which also refreshes the player-only hand-UI state on top) and AI's
         /// TryAiSummon (which doesn't need any UI refresh at all, just the hand/discard-pile
         /// bookkeeping) - the one place either path actually removes a card, so the two can never
         /// drift into handling discard differently.
         /// </summary>
-        private void DiscardCard(HeroClass heroClass, List<object> hand, object card)
+        private void DiscardCard(BaseUnit owner, List<object> hand, object card)
         {
             if (!hand.Remove(card))
                 return;
 
-            if (!_classDiscardPiles.TryGetValue(heroClass, out var pile) || pile == null)
+            if (!_unitDiscardPiles.TryGetValue(owner, out var pile) || pile == null)
             {
                 pile = new List<object>();
-                _classDiscardPiles[heroClass] = pile;
+                _unitDiscardPiles[owner] = pile;
             }
             pile.Add(card);
 
@@ -2722,14 +2813,14 @@ namespace SagesOfOzvaram
             // ALREADY empty (or vice versa isn't possible - a draw can't happen mid-discard) -
             // check fresh every time a card actually leaves a hand, rather than hunting down
             // every individual path that could cause it.
-            EnsureReshuffleCardIfNeeded(heroClass);
+            EnsureReshuffleCardIfNeeded(owner);
         }
 
         /// <summary>Discard a played card from the player's hand (consumed on a successful cast) and refresh the hand view.</summary>
         private void RemoveCardFromHand(object card)
         {
-            if (_classHands.TryGetValue(_playerUnit.Class, out var hand) && hand != null)
-                DiscardCard(_playerUnit.Class, hand, card);
+            if (_unitHands.TryGetValue(_playerUnit, out var hand) && hand != null)
+                DiscardCard(_playerUnit, hand, card);
 
             _availableHandCards = new List<object>(hand ?? new List<object>());
             if (_availableHandCards.Count > 0)
@@ -2759,10 +2850,10 @@ namespace SagesOfOzvaram
             if (card == null)
                 return $"Unknown card ID: {cardId}. Try 'list cards'.";
 
-            if (!_classHands.TryGetValue(_playerUnit.Class, out var hand) || hand == null)
+            if (!_unitHands.TryGetValue(_playerUnit, out var hand) || hand == null)
             {
                 hand = new List<object>();
-                _classHands[_playerUnit.Class] = hand;
+                _unitHands[_playerUnit] = hand;
             }
             hand.Add(card);
 
@@ -3041,7 +3132,7 @@ namespace SagesOfOzvaram
                     OpenMovementMode();
                 }
             }
-            else if ((optionId == "Cards" || optionId == "Abilities" || optionId == "Syphon") && _playerUnit.IsSilenced)
+            else if ((optionId == "Cards" || optionId == "Abilities") && _playerUnit.IsSilenced)
             {
                 ShowCombatMessage($"{_playerUnit.Name} is Silenced - no spells or abilities until it wears off. Attacks and items still work.");
             }
@@ -3130,7 +3221,8 @@ namespace SagesOfOzvaram
                 return;
 
             bool CanCarry(DroppedItem d) => (d.Item is ConsumableItem ci && unit.CanCarryConsumable(ci))
-                || (d.Item is Weapon w && unit.CanCarryWeapon(w));
+                || (d.Item is Weapon w && unit.CanCarryWeapon(w))
+                || (d.Item is WeaponCache && WeaponCache.CarryableFor(unit).Count > 0);
 
             var unitHex = _hexGrid.WorldToHex(unit.Position);
             var pickup = specific != null
@@ -3143,11 +3235,21 @@ namespace SagesOfOzvaram
                 return;
 
             unit.SpendAP(BaseUnit.PickUpAPCost);
+            _droppedItems.Remove(pickup);
+            if (pickup.Item is WeaponCache)
+            {
+                // A slain enemy's weapon drop: a random weapon suited to the picker's class.
+                var options = WeaponCache.CarryableFor(unit);
+                var found = options[_deckRandom.Next(options.Count)];
+                unit.TryAddToInventory(found);
+                ShowCombatMessage($"{unit.Name} picks up a weapon: {found.Name}!");
+                GameLogger.Log($"[loot] {unit.Name} picks up a weapon drop: {found.Name}");
+                return;
+            }
             if (pickup.Item is Weapon weapon)
                 unit.TryAddToInventory(weapon);
             else
                 unit.AddConsumable((ConsumableItem)pickup.Item);
-            _droppedItems.Remove(pickup);
             ShowCombatMessage($"{unit.Name} picks up {pickup.Item.Name}.");
         }
 
@@ -3275,13 +3377,18 @@ namespace SagesOfOzvaram
             }
         }
 
+        /// <summary>New match: forget every unit's deck, hand and discard pile - each unit builds a fresh deck of its own the first time it needs one (GetUnitDeck).</summary>
         private void GenerateClassDecks()
         {
-            foreach (HeroClass heroClass in Enum.GetValues(typeof(HeroClass)))
-            {
-                if (heroClass == HeroClass.None)
-                    continue;
+            _unitDecks.Clear();
+            _unitHands.Clear();
+            _unitDiscardPiles.Clear();
+        }
 
+        /// <summary>A random deck for one unit of `heroClass`: 15-30 cards, mostly that class's own spells plus generic summons.</summary>
+        private List<object> BuildRandomClassDeck(HeroClass heroClass)
+        {
+            {
                 var classSpells = SpellCatalog.GetSpellsForClass(heroClass);
                 var summonPool = SummonCatalog.AllSummons;
                 var deckPool = new List<object>();
@@ -3289,7 +3396,7 @@ namespace SagesOfOzvaram
                 deckPool.AddRange(summonPool);
 
                 if (deckPool.Count == 0)
-                    continue;
+                    return new List<object>();
 
                 int totalCards = _deckRandom.Next(15, 31);
                 totalCards = Math.Min(totalCards, deckPool.Count);
@@ -3315,7 +3422,7 @@ namespace SagesOfOzvaram
                 }
 
                 classDeck = classDeck.OrderBy(_ => _deckRandom.Next()).ToList();
-                _classDecks[heroClass] = classDeck;
+                return classDeck;
             }
         }
 
@@ -3503,7 +3610,7 @@ namespace SagesOfOzvaram
         private void OpenCardMenu()
         {
             EnsurePlayerHandInitialized();
-            _availableHandCards = _classHands.TryGetValue(_playerUnit.Class, out var hand) && hand != null
+            _availableHandCards = _unitHands.TryGetValue(_playerUnit, out var hand) && hand != null
                 ? new List<object>(hand)
                 : new List<object>();
 
@@ -3580,7 +3687,7 @@ namespace SagesOfOzvaram
             if (keyboardState.IsKeyDown(Keys.F) && !_previousKeyboardState.IsKeyDown(Keys.F))
             {
                 TryDrawCardFromDeck();
-                _availableHandCards = _classHands.TryGetValue(_playerUnit.Class, out var hand) && hand != null
+                _availableHandCards = _unitHands.TryGetValue(_playerUnit, out var hand) && hand != null
                     ? new List<object>(hand)
                     : new List<object>();
                 if (_availableHandCards.Count > 0)
@@ -4004,6 +4111,17 @@ namespace SagesOfOzvaram
             // this turn's one action - consume a turn of it (Stun's fixed duration counts down;
             // an indefinite effect is untouched) and stop there. If it succeeds, fall through and
             // still use whatever AP remains to move/attack, same as a normal turn would.
+            // Meditating / Deep Sleep it chose itself (Game1.AI.cs): stays in it while no enemy is
+            // in sight (on request) - only wakes once one is detected.
+            var resting = aiUnit.GetRestrictingEffect();
+            if (resting != null && AiKeepsResting(aiUnit, resting))
+            {
+                aiUnit.ConsumeRestrictingEffectTurn();
+                ShowCombatMessage($"{aiUnit.Name} stays in {resting.Name}.");
+                GameLogger.Log($"[AI] {aiUnit.Name} stays in {resting.Name} - no enemies in sight");
+                return;
+            }
+
             if (aiUnit.GetRestrictingEffect() != null && !aiUnit.TryEndRestrictingEffect())
             {
                 var restrictingEffect = aiUnit.GetRestrictingEffect();
@@ -4062,9 +4180,9 @@ namespace SagesOfOzvaram
         private void RunAggroDrivenSummonAI(BaseUnit summon)
         {
             var summonTeam = GetTeamRoot(summon);
-            var potentialEnemies = _units.Where(u => u.IsAlive && GetTeamRoot(u) != summonTeam).ToList();
-            if (potentialEnemies.Count == 0)
-                return;
+            // Only units its team can actually see (fog of war, invisibility) - the AI gets the
+            // same information a human player would.
+            var potentialEnemies = GetVisibleUnitsFor(summon, u => u.IsAlive && GetTeamRoot(u) != summonTeam);
 
             // An ownerless Wild Carnivore within its own AngerRange of ANY potential enemy
             // notices them and turns Hostile on its own - a lasting Disposition change (not
@@ -4876,11 +4994,13 @@ namespace SagesOfOzvaram
                 var unitHex = _hexGrid.WorldToHex(unit.Position);
                 foreach (var hex in _hexGrid.GetHexesInRadius(unitHex.col, unitHex.row, unit.ViewRange))
                 {
-                    if (_hexGrid.IsInBounds(hex.col, hex.row))
+                    if (_hexGrid.IsInBounds(hex.col, hex.row) && !ArenaWallBetween(unitHex, hex)) // can't see past the Arena wall
                         visible.Add(hex);
                 }
             }
-            visible.UnionWith(GetRevealedTilesForTeam(teamRoot)); // reveal spells (e.g. Hallowed Ward)
+            // reveal spells (e.g. Hallowed Ward) - only on a side of the Arena wall the team stands on
+            var teamHexes = _units.Where(u => u.IsAlive && GetTeamRoot(u) == teamRoot).Select(HexOf).ToList();
+            visible.UnionWith(GetRevealedTilesForTeam(teamRoot).Where(h => teamHexes.Any(t => !ArenaWallBetween(t, h))));
             return visible;
         }
 
@@ -4909,11 +5029,12 @@ namespace SagesOfOzvaram
                 int extraRange = silhouetteOverride > 0 ? silhouetteOverride : SilhouetteExtraRange;
                 foreach (var hex in _hexGrid.GetHexesInRadius(unitHex.col, unitHex.row, unit.ViewRange + extraRange))
                 {
-                    if (_hexGrid.IsInBounds(hex.col, hex.row))
+                    if (_hexGrid.IsInBounds(hex.col, hex.row) && !ArenaWallBetween(unitHex, hex))
                         silhouette.Add(hex);
                 }
             }
-            silhouette.UnionWith(GetRevealedTilesForTeam(teamRoot)); // reveal spells (e.g. Hallowed Ward)
+            var teamHexes = _units.Where(u => u.IsAlive && GetTeamRoot(u) == teamRoot).Select(HexOf).ToList();
+            silhouette.UnionWith(GetRevealedTilesForTeam(teamRoot).Where(h => teamHexes.Any(t => !ArenaWallBetween(t, h)))); // reveal spells (e.g. Hallowed Ward)
             return silhouette;
         }
 
@@ -6006,7 +6127,7 @@ namespace SagesOfOzvaram
 
         /// <summary>True if `unit` is a summon the real player hero (_playerHero) should get a normal turn with - owned by the player's hero AND still set to the default SummonBehavior.ControllableBySummoner (see Update's per-turn control handoff). False for the hero itself (Owner is null, not _playerHero), an enemy's own summon, or any summon using one of the other 5 not-yet-implemented behaviors.</summary>
         private bool IsPlayerControllableSummon(BaseUnit unit) =>
-            unit.Owner != null && unit.Owner == _playerHero && unit.Behavior == SummonBehavior.ControllableBySummoner;
+            unit.Owner != null && (unit.Owner == _playerHero || _arenaPlayerUnits.Contains(unit.Owner)) && unit.Behavior == SummonBehavior.ControllableBySummoner;
 
         /// <summary>Every living enemy unit (not on the player's own team - see GetTeamRoot) within the move's effective Range (see Move.GetEffectiveRange) of the player's current position.</summary>
         private List<BaseUnit> GetValidAttackTargets(Move move, Weapon sourceWeapon)
@@ -6014,7 +6135,7 @@ namespace SagesOfOzvaram
             var attackerHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, sourceWeapon);
             var playerTeam = GetTeamRoot(_playerUnit);
-            var targets = _units.Where(u => GetTeamRoot(u) != playerTeam && u.IsAlive
+            var targets = _units.Where(u => GetTeamRoot(u) != playerTeam && u.IsAlive && !ArenaWallBetween(attackerHex, HexOf(u))
                     && move.GetTargetingDistance(_playerUnit, u, _hexGrid.GetDistance(attackerHex.col, attackerHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row)) <= range)
                 .ToList();
             // Aggro lock: a fixated unit can only target the unit(s) it's fixated on.
@@ -6174,6 +6295,7 @@ namespace SagesOfOzvaram
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             var occupied = GetDestinationBlockingTiles(_playerUnit);
             _teleportValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, move.Range)
+                .Where(h => !ArenaWallBetween(casterHex, h))
                 .Where(hex => hex != casterHex && Pathfinder.IsPassable(_hexGrid, _map, hex.col, hex.row, occupied))
                 .ToHashSet();
 
@@ -6255,11 +6377,12 @@ namespace SagesOfOzvaram
             var occupied = GetDestinationBlockingTiles(_playerUnit);
 
             _leapValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, range)
+                .Where(h => !ArenaWallBetween(casterHex, h))
                 .Where(hex => hex != casterHex && _hexGrid.IsInBounds(hex.col, hex.row)
                     && Pathfinder.IsPassable(_hexGrid, _map, hex.col, hex.row, occupied))
                 .ToHashSet();
 
-            _leapValidTargets = _units.Where(u => u != _playerUnit && u.IsAlive
+            _leapValidTargets = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u != _playerUnit && u.IsAlive
                     && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range
                     && _hexGrid.GetNeighbors(_hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row)
                         .Any(n => Pathfinder.IsPassable(_hexGrid, _map, n.col, n.row, occupied)))
@@ -6478,7 +6601,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u.IsAlive && (u == _playerUnit
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && (u == _playerUnit
                     || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
                 .ToList();
 
@@ -6515,7 +6638,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u.IsAlive && u.Owner == _playerUnit
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && u.Owner == _playerUnit
                     && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
                 .ToList();
 
@@ -6595,7 +6718,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u.IsAlive && (u == _playerUnit
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && (u == _playerUnit
                     || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
                 .ToList();
             // A pull (Mercy Reach) is ally-only: the caster's own team, not the caster itself.
@@ -6718,7 +6841,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = ability.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u.IsAlive && u != _playerUnit
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && u != _playerUnit
                     && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
                 .ToList();
             if (_allyTargetCandidates.Count == 0)
@@ -6870,7 +6993,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u.IsAlive && GetTeamRoot(u) == GetTeamRoot(_playerUnit)
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && GetTeamRoot(u) == GetTeamRoot(_playerUnit)
                     && (u == _playerUnit || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
                 .ToList();
 
@@ -6926,7 +7049,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u.IsAlive && (u == _playerUnit
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && (u == _playerUnit
                     || _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range))
                 .ToList();
 
@@ -6977,7 +7100,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u.IsAlive && GetTeamRoot(u) != GetTeamRoot(_playerUnit)
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && GetTeamRoot(u) != GetTeamRoot(_playerUnit)
                     && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
                 .ToList();
 
@@ -7045,7 +7168,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u.IsAlive && GetTeamRoot(u) != GetTeamRoot(_playerUnit)
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsAlive && GetTeamRoot(u) != GetTeamRoot(_playerUnit)
                     && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
                 .ToList();
 
@@ -7164,7 +7287,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _allyTargetCandidates = _units.Where(u => u != _playerUnit && u.IsAlive
+            _allyTargetCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u != _playerUnit && u.IsAlive
                     && (GetTeamRoot(u) == GetTeamRoot(_playerUnit) || u.Factions.Contains(Faction.Wild))
                     && !u.StatusEffects.Any(e => e.BodyGuardedBy != null && e.BodyGuardedBy.IsAlive)
                     && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
@@ -7339,7 +7462,7 @@ namespace SagesOfOzvaram
 
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             int range = move.GetEffectiveRange(_playerUnit, null);
-            _tameBeastCandidates = _units.Where(u => u.IsTameable && u.Level <= _playerUnit.Level
+            _tameBeastCandidates = _units.Where(u => !ArenaWallBetween(HexOf(_playerUnit), HexOf(u)) && u.IsTameable && u.Level <= _playerUnit.Level
                     && _hexGrid.GetDistance(casterHex.col, casterHex.row, _hexGrid.WorldToHex(u.Position).col, _hexGrid.WorldToHex(u.Position).row) <= range)
                 .ToList();
 
@@ -7531,6 +7654,7 @@ namespace SagesOfOzvaram
             var occupied = GetDestinationBlockingTiles(_playerUnit);
             var trappedTiles = _placedTraps.Select(t => t.Tile).ToHashSet();
             _trapPlacementValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, move.GetEffectiveRange(_playerUnit, null))
+                .Where(h => !ArenaWallBetween(casterHex, h))
                 .Where(hex => Pathfinder.IsPassable(_hexGrid, _map, hex.col, hex.row, occupied) && !trappedTiles.Contains(hex))
                 .ToHashSet();
 
@@ -7556,7 +7680,7 @@ namespace SagesOfOzvaram
         /// permanent cost rather than being a free reset - and compounds on a card that gets
         /// reshuffled more than once, since each clone's cost is read fresh off whatever it
         /// currently is. No targeting step - resolves immediately, same as Conjure Potions. Needs
-        /// direct `_classDecks`/`_classDiscardPiles` access `Combat.SpellCaster` deliberately
+        /// direct `_unitDecks`/`_unitDiscardPiles` access `Combat.SpellCaster` deliberately
         /// doesn't have (it only ever touches the caster's own BaseUnit state), so this lives here
         /// rather than there, same reasoning CastSummon/CastPlaceTrap/CastTameBeast already do.
         /// </summary>
@@ -7573,8 +7697,7 @@ namespace SagesOfOzvaram
             _playerUnit.CurrentAP = Math.Max(0, _playerUnit.CurrentAP - apCost);
             _playerUnit.CurrentMP = Math.Max(0, _playerUnit.CurrentMP - move.MPCost);
 
-            var heroClass = _playerUnit.Class;
-            _classDiscardPiles.TryGetValue(heroClass, out var pile);
+            _unitDiscardPiles.TryGetValue(_playerUnit, out var pile);
             // Reshuffle itself is excluded even if it somehow ended up in the pile (it's never
             // drawn normally - not part of SpellCatalog.AllCards - but defend against it anyway
             // rather than risk Reshuffle clones polluting a deck that could then draw them).
@@ -7586,10 +7709,10 @@ namespace SagesOfOzvaram
             }
             else
             {
-                if (!_classDecks.TryGetValue(heroClass, out var deck) || deck == null)
+                if (!_unitDecks.TryGetValue(_playerUnit, out var deck) || deck == null)
                 {
                     deck = new List<object>();
-                    _classDecks[heroClass] = deck;
+                    _unitDecks[_playerUnit] = deck;
                 }
 
                 foreach (var usedCard in toReshuffle)
@@ -8014,6 +8137,7 @@ namespace SagesOfOzvaram
                 var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
                 var occupied = GetDestinationBlockingTiles(_playerUnit);
                 _portalPlacementValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, GenericPortalPlacementRange)
+                    .Where(h => !ArenaWallBetween(casterHex, h))
                     .Where(hex => hex != casterHex && Pathfinder.IsPassable(_hexGrid, _map, hex.col, hex.row, occupied))
                     .ToHashSet();
 
@@ -8106,6 +8230,7 @@ namespace SagesOfOzvaram
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             var occupied = GetDestinationBlockingTiles(_playerUnit);
             _abilityPortalPlacementValidTiles = _hexGrid.GetHexesInRadius(casterHex.col, casterHex.row, GenericPortalPlacementRange)
+                .Where(h => !ArenaWallBetween(casterHex, h))
                 .Where(hex => hex != casterHex && Pathfinder.IsPassable(_hexGrid, _map, hex.col, hex.row, occupied))
                 .ToHashSet();
 
@@ -8187,6 +8312,7 @@ namespace SagesOfOzvaram
             var casterHex = _hexGrid.WorldToHex(_playerUnit.Position);
             var occupied = GetDestinationBlockingTiles(_playerUnit);
             _summonPlacementValidTiles = _hexGrid.GetHexesInRadius(anchorHex.col, anchorHex.row, SummonPlacementRange)
+                .Where(h => !ArenaWallBetween(casterHex, h))
                 .Where(hex => hex != anchorHex && hex != casterHex && Pathfinder.IsPassable(_hexGrid, _map, hex.col, hex.row, occupied))
                 .ToHashSet();
 
@@ -8288,7 +8414,7 @@ namespace SagesOfOzvaram
         {
             if (aiUnit.IsSilenced)
                 return false; // summon cards are spells
-            var hand = EnsureHandInitialized(aiUnit.Class);
+            var hand = EnsureHandInitialized(aiUnit);
             var summonCards = hand.OfType<SummonCard>().ToList();
             if (summonCards.Count == 0)
                 return false;
@@ -8296,7 +8422,8 @@ namespace SagesOfOzvaram
             var casterHex = _hexGrid.WorldToHex(aiUnit.Position);
             var destinationBlocking = GetDestinationBlockingTiles(aiUnit);
 
-            foreach (var card in summonCards)
+            // Strongest (most expensive) creature first, on request.
+            foreach (var card in summonCards.OrderByDescending(c => c.ManaCost))
             {
                 // Leveling System (first pass): same Level-vs-ManaCost gate TryCastSelectedCard
                 // applies to the player - an AI caster can't summon anything whose ManaCost
@@ -8349,7 +8476,7 @@ namespace SagesOfOzvaram
                 _turnSystem.AddUnitMidTurn(summon);
 
                 ShowCombatMessage($"{aiUnit.Name} summons a {summon.Name}.");
-                DiscardCard(aiUnit.Class, hand, card); // NOT RemoveCardFromHand - that's hardcoded to _playerUnit's own hand/UI state, wrong unit here
+                DiscardCard(aiUnit, hand, card); // NOT RemoveCardFromHand - that's hardcoded to _playerUnit's own hand/UI state, wrong unit here
 
                 return true;
             }
@@ -8887,7 +9014,8 @@ namespace SagesOfOzvaram
                 string slams = string.Concat(o.KnockbackCollisions.Select(c =>
                     $", slamming into {c.Victim.Name} for {c.Damage}{(c.KnockedDown ? " - Knocked Down" : "")}{(c.Fainted ? " - fainted!" : "")}"));
                 string knocked = (o.KnockbackTiles > 0 || o.KnockbackBounces > 0) && !o.TargetFainted ? $", knocked back {o.KnockbackTiles} tile{(o.KnockbackTiles == 1 ? "" : "s")}{bounced}{slams}" : "";
-                string levelUp = o.LeveledUpUnit != null ? $" - {o.LeveledUpUnit.Name} reaches Level {o.LeveledUpUnit.Level}!" : "";
+                string levelUp = (o.ExpCredited != null ? $" (+{o.ExpGained} EXP to {o.ExpCredited.Name})" : "")
+                    + (o.LeveledUpUnit != null ? $" - {o.LeveledUpUnit.Name} reaches Level {o.LeveledUpUnit.Level}!" : "");
                 return $"{verb} {o.Target.Name} for {o.Damage}{crit}{status}{knocked}{fainted}{levelUp}";
             });
 
@@ -9382,6 +9510,19 @@ namespace SagesOfOzvaram
                 return;
             }
 
+            if (_gameState == GameState.ArenaModeSelect || _gameState == GameState.ArenaCardPick)
+            {
+                _spriteBatch.Begin();
+                if (_gameState == GameState.ArenaModeSelect)
+                    DrawArenaModeSelect(viewportSize);
+                else
+                    DrawArenaCardPick(viewportSize);
+                _spriteBatch.End();
+
+                base.Draw(gameTime);
+                return;
+            }
+
             if (_gameState == GameState.MatchOver)
             {
                 _spriteBatch.Begin();
@@ -9799,8 +9940,9 @@ namespace SagesOfOzvaram
 
                 const float size = 14f;
                 var rect = new Rectangle((int)(dropped.Position.X - size / 2f), (int)(dropped.Position.Y - size / 2f), (int)size, (int)size);
-                _spriteBatch.Draw(_whitePixel, rect, new Color(150, 90, 50));
+                _spriteBatch.Draw(_whitePixel, rect, dropped.Item is WeaponCache ? new Color(170, 180, 200) : new Color(150, 90, 50));
             }
+            DrawArenaCardPickups(fogVisibleTiles); // Arena: face-down cards on the ground
 
             // Placed Traps (Objects.Trap, e.g. Place Trap's "Bearat Trap") - visible ONLY to
             // their own team (GetTeamRoot(trap.Owner) == GetTeamRoot(_playerUnit)), regardless of
@@ -10261,7 +10403,7 @@ namespace SagesOfOzvaram
             if (_font == null)
                 return;
 
-            string title = "Select Your Character";
+            string title = _arenaActive ? ArenaCharacterSelectTitle() : "Select Your Character";
             Vector2 titleSize = _font.MeasureString(title);
             _spriteBatch.DrawString(_font, title, new Vector2((viewportSize.X - titleSize.X) / 2f, 60), Color.White);
 
@@ -10269,7 +10411,8 @@ namespace SagesOfOzvaram
             for (int i = 0; i < rects.Length; i++)
             {
                 bool selected = i == _selectedCharacterIndex;
-                Color highlight = selected ? Color.Gold : new Color(60, 60, 70);
+                bool picked = _arenaActive && _arenaCharacterPicks.Contains(i); // Arena Team match: already chosen
+                Color highlight = selected ? Color.Gold : picked ? Color.LimeGreen : new Color(60, 60, 70);
 
                 var border = new Rectangle(rects[i].X - 6, rects[i].Y - 6, rects[i].Width + 12, rects[i].Height + 12);
                 _spriteBatch.Draw(_whitePixel, border, highlight);
@@ -10285,7 +10428,9 @@ namespace SagesOfOzvaram
                     selected ? Color.Gold : Color.White);
             }
 
-            string hint = "WASD or mouse to choose - Click or E to confirm";
+            string hint = _arenaActive && _arenaMatchType == ArenaMatchType.Team
+                ? "WASD or mouse to choose - Click or E to pick (again to unpick) - the other two are your rivals"
+                : "WASD or mouse to choose - Click or E to confirm";
             Vector2 hintSize = _font.MeasureString(hint);
             _spriteBatch.DrawString(_font, hint, new Vector2((viewportSize.X - hintSize.X) / 2f, viewportSize.Y - 60), Color.Gray);
         }
@@ -11053,6 +11198,7 @@ namespace SagesOfOzvaram
                 "grass" => new Color(76, 175, 80),       // Medium green
                 "water" => new Color(33, 150, 243),      // Blue
                 "mountain" => new Color(158, 158, 158),  // Gray
+                "wall" => new Color(55, 45, 40),         // Arena wall - dark stone
                 "forest" => new Color(27, 94, 32),       // Dark green
                 "desert" => new Color(255, 193, 7),      // Amber/gold
                 "stone" => new Color(117, 117, 117),     // Dark gray
@@ -12098,11 +12244,16 @@ namespace SagesOfOzvaram
         /// <summary>FFA result screen - the last unit standing (not Fainted) wins, or a draw if everyone faints on the same check.</summary>
         private void DrawMatchOver(Vector2 viewportSize)
         {
-            string text = _matchWinner != null ? $"{_matchWinner.Name} Wins!" : "Draw!";
+            string text = _arenaMatchOverText ?? (_matchWinner != null ? $"{_matchWinner.Name} Wins!" : "Draw!");
             Vector2 textSize = _font.MeasureString(text) * 2f;
             Vector2 textPos = (viewportSize - textSize) / 2f;
 
             _spriteBatch.DrawString(_font, text, textPos, Color.Gold, 0f, Vector2.Zero, 2f, SpriteEffects.None, 0f);
+            if (_arenaMatchOverSubtext != null)
+            {
+                Vector2 subSize = _font.MeasureString(_arenaMatchOverSubtext);
+                _spriteBatch.DrawString(_font, _arenaMatchOverSubtext, new Vector2((viewportSize.X - subSize.X) / 2f, textPos.Y + textSize.Y + 20), Color.LightGray);
+            }
         }
 
         private void DrawConsole()

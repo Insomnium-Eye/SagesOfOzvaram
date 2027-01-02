@@ -26,6 +26,7 @@ namespace SagesOfOzvaram
             "water" => ("Water", "Shallow water. Wading through it is slow."),
             "forest" => ("Forest", "Thick woodland where trees take root."),
             "mountain" => ("Mountain", "Sheer rock. Nothing can cross it."),
+            "wall" => ("Arena Wall", "A solid wall splitting the arena. Nothing crosses it - not even sight or spells."),
             "stone" => ("Stone", "Hard, flat stone."),
             "desert" => ("Desert", "Dry, shifting sand."),
             "lava" => ("Lava", "Molten rock."),
@@ -118,6 +119,8 @@ namespace SagesOfOzvaram
                 AddConditions(line, conditions);
                 objects.Add(line);
             }
+            if (_arenaCardPickups.Any(p => p.Tile == hex))
+                objects.Add(Bullet().Add("Face-down card", RichColors.Clickable).Add(" (walk over it for a random spell)", RichColors.Muted));
             foreach (var dropped in _droppedItems.Where(d => _hexGrid.WorldToHex(d.Position) == hex))
                 objects.Add(Bullet().Add(dropped.Item.Name, RichColors.Clickable, ItemTooltip(dropped.Item)).Add(" (dropped)", RichColors.Muted));
             var viewerTeam = GetTeamRoot(_playerUnit);
@@ -346,7 +349,7 @@ namespace SagesOfOzvaram
         {
             string race = unit.Race.DisplayName();
             if (unit.Class != HeroClass.None)
-                return $"A level {unit.Level} {race} {unit.Class}.";
+                return $"A level {unit.Level} {race} {unit.Class} ({unit.Experience}/{unit.ExpToNextLevel} EXP).";
             if (unit.Owner != null)
                 return $"A level {unit.Level} {race}, summoned by {unit.Owner.Name}.";
             return $"A level {unit.Level} {race}.";
@@ -565,7 +568,7 @@ namespace SagesOfOzvaram
                 StatusEffect.SubmergedName => "Hidden beneath the surface. Ends the instant it attacks - returns at the start of its next turn if still in water.",
                 "Guarding" => "Braced against attacks until its next turn.",
                 StatusEffect.GuardedName => "Watched over by a guardian: takes 10% less damage from every source.",
-                StatusEffect.SilencedName => "Can't cast spells or use abilities (Summon Portal, Consume Grass, Syphon...). Attacks and items still work."
+                StatusEffect.SilencedName => "Can't cast spells or use abilities (Summon Portal, Consume Grass...). Attacks, Syphon and items still work."
                     + (effect.Rolling != null ? $" Lasts {effect.Rolling.Describe()}; {effect.TurnsServed} served so far." : ""),
                 "Channeling" => "Gathering power for a channeled spell. Stun, Sleep or Silence will break it, wasting the MP.",
                 StatusEffect.IceNovaName => "Chilled by a wave of frost: a little slower and a little easier to hit.",
